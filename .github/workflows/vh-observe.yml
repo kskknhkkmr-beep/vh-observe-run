@@ -1,0 +1,73 @@
+name: vh-observe
+# A案：公開リポジトリで実行し、非公開の保存先へ書き込む。
+# observe の GITHUB_TOKEN は読み取りのみ。保存先への追記は store ステップがデプロイキー（保存先1つだけ）で行う。
+# vh-head への追記は head ジョブだけが行う。実取得は config の live_fetch_enabled=false の間は動かない。
+on:
+  schedule:
+    - cron: '20 0 * * 0,6'   # 09:20 JST セグメント1
+    - cron: '50 3 * * 0,6'   # 12:50 JST セグメント2
+permissions:
+  contents: read
+jobs:
+  observe:
+    if: vars.VH_OBSERVE_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    concurrency:
+      group: vh-observe-${{ github.event.schedule }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+    outputs:
+      head_seq: ${{ steps.obs.outputs.head_seq }}
+      head_hash: ${{ steps.obs.outputs.head_hash }}
+      head_run: ${{ steps.obs.outputs.head_run }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: vh-head
+          path: vh-head
+          persist-credentials: false
+      - name: observe
+        id: obs
+        env:
+          VH_SEGMENT: ${{ github.event.schedule == '20 0 * * 0,6' && '1' || '2' }}
+          VH_OUT_DIR: ${{ runner.temp }}/vh-out
+          VH_HEAD_FILE: vh-head/heads.jsonl
+        run: node --no-warnings adapter/bin/observe.mjs
+      - name: store
+        env:
+          VH_SEGMENT: ${{ github.event.schedule == '20 0 * * 0,6' && '1' || '2' }}
+          VH_OUT_DIR: ${{ runner.temp }}/vh-out
+          VH_STORE_REPO: ${{ vars.VH_STORE_REPO }}
+          VH_STORE_KEY: ${{ secrets.VH_STORE_DEPLOY_KEY }}
+        run: node --no-warnings adapter/bin/store.mjs
+  head:
+    needs: observe
+    if: vars.VH_OBSERVE_ENABLED == 'true' && needs.observe.outputs.head_hash != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency:
+      group: vh-head
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: vh-head
+          path: vh-head
+      - name: head
+        env:
+          HEAD_SEQ: ${{ needs.observe.outputs.head_seq }}
+          HEAD_HASH: ${{ needs.observe.outputs.head_hash }}
+          HEAD_RUN: ${{ needs.observe.outputs.head_run }}
+          VH_HEAD_DIR: vh-head
+          VH_HEAD_PUSH: '1'
+        run: node --no-warnings adapter/bin/head.mjs

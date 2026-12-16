@@ -1,0 +1,88 @@
+import { writeFileSync, appendFileSync } from "node:fs";
+import { join } from "node:path";
+import { event } from "./log.mjs";
+import { Ledger } from "./ledger.mjs";
+import { snapshotBody } from "./parse.mjs";
+
+const hm = (iso, tz = 9) => { const d = new Date(Date.parse(iso) + tz * 3600e3); return d.toISOString().slice(11, 16); };
+
+// 1回の観測ジョブ（1セグメント）。判定（窓内の版の選択・除外）は封印済みロジックの仕事で、ここではしない。
+export async function runSegment({ config, segmentId, date, transport, clock, outDir, runId, externalHead = null }) {
+  const seg = config.segments.find((s) => s.id === segmentId);
+  const counts = { segment: segmentId, races: 0, versions: 0, snapshots: 0, empty: 0, failed: 0 };
+  event("VH_RUN_START", { segment: segmentId });
+  let ledger;
+  try { ledger = new Ledger(join(outDir, "ledger.jsonl"), runId, clock, externalHead); }
+  catch { event("VH_LEDGER_INVALID", { exit: 3 }); return 3; }
+
+  let roster;
+  try { roster = await transport.getRoster(date); }
+  catch (e) {
+    if (e?.code === "LIVE_DISABLED") { event("VH_LIVE_DISABLED", { exit: 0 }); return 0; }
+    if (e?.code === "SOURCE_UNSET") { event("VH_SOURCE_UNSET", { exit: 0 }); return 0; }
+    ledger.append("roster_failed", { date, error: "ROSTER_FETCH_FAILED" });
+    event("VH_FETCH_FAILED", { failed: 1, exit: 4 }); writeHead(outDir, ledger); return 4;
+  }
+  const W0 = config.window_start_sec_before_post * 1000;
+  const inSeg = (postIso) => { const w = hm(new Date(Date.parse(postIso) - W0).toISOString()); return w >= seg.window_start_from && w < seg.window_start_until; };
+  const races = roster.races.filter((r) => inSeg(r.post_time))
+    .sort((a, b) => Date.parse(a.post_time) - Date.parse(b.post_time) || a.race_id.localeCompare(b.race_id));
+  const capturedAt = clock.now();
+  ledger.append("roster_snapshot", {
+    date, segment: segmentId, captured_at: new Date(capturedAt).toISOString(),
+    races: races.map((r) => ({ ...r, captured_before_window: capturedAt < Date.parse(r.post_time) - W0 })),
+  });
+  counts.races = races.length;
+
+  const state = new Map();
+  const addVersion = (race, postIso) => {
+    const st = state.get(race.race_id) ?? { race, versions: [] };
+    const version = { version: st.versions.length + 1, post_time: postIso, observed_at: new Date(clock.now()).toISOString() };
+    st.versions.push(version); state.set(race.race_id, st);
+    ledger.append("schedule_version", { race_id: race.race_id, ...version });
+    counts.versions++;
+    return version;
+  };
+  const queue = [];
+  const plan = (race, version) => {
+    const T = Date.parse(version.post_time);
+    queue.push({ at: T - config.schedule_recheck_lead_sec * 1000, kind: "recheck", race, version });
+    for (const off of config.poll_offsets_sec) queue.push({ at: T - off * 1000, kind: "poll", race, version });
+  };
+  for (const r of races) plan(r, addVersion(r, r.post_time));
+
+  while (queue.length) {
+    queue.sort((a, b) => a.at - b.at || a.race.race_id.localeCompare(b.race.race_id));
+    const job = queue.shift();
+    const cur = state.get(job.race.race_id).versions.at(-1);
+    if (job.version !== cur) continue;            // 旧版の予定は捨てる
+    if (job.at < clock.now()) continue;           // 過ぎた予定は取りに行かない（後付け禁止）
+    await clock.sleepUntil(job.at);
+    if (job.kind === "recheck") {
+      let latest;
+      try { latest = await transport.getPostTime(job.race.race_id); } catch { latest = null; }
+      if (latest && latest !== cur.post_time) plan(job.race, addVersion(job.race, latest));
+      continue;
+    }
+    const startedAt = clock.now();
+    try {
+      const raw = await transport.getWinOddsRaw(job.race.race_id);
+      const body = snapshotBody({ race: job.race, version: cur, startedAt, receivedAt: clock.now(), rawText: raw });
+      ledger.append("odds_snapshot", body);
+      if (body.odds_count === 0) counts.empty++; else counts.snapshots++;
+    } catch {
+      ledger.append("fetch_failed", { race_id: job.race.race_id, schedule_version: cur.version, fetch_started_at: new Date(startedAt).toISOString(), error: "ODDS_FETCH_FAILED" });
+      counts.failed++;
+    }
+  }
+  writeHead(outDir, ledger);
+  event("VH_RUN_END", counts);
+  return 0;
+}
+// 最新ヘッド。リポジトリ外保持の対象（保持の仕組みは権限付与のGO後）。
+function writeHead(outDir, ledger) {
+  const h = { ...ledger.head(), run_id: ledger.runId };
+  writeFileSync(join(outDir, "head.json"), JSON.stringify(h));
+  // 次のジョブ（vh-head）へ渡す。渡すのは seq・hash・run_id だけで、形式は head.mjs 側でも検証する。
+  if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `head_seq=${h.seq}\nhead_hash=${h.hash}\nhead_run=${h.run_id}\n`);
+}

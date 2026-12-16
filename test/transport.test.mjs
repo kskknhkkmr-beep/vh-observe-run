@@ -1,0 +1,62 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { liveTransport, fillUrl } from "../adapter/src/transport.mjs";
+import { runSegment } from "../adapter/src/run.mjs";
+import { setSink } from "../adapter/src/log.mjs";
+import { tmp, config, simClock, readLedger } from "./helpers.mjs";
+const SRC = { win_odds_url: "https://example.invalid/odds?race_id={race_id}", roster_url: "https://example.invalid/list?d={yyyymmdd}", post_time_url: "https://example.invalid/race?race_id={race_id}" };
+const P = { roster: (t, d) => ({ races: [], text: t, d }), postTime: (t) => t };
+const fake = (respond) => { const calls = []; return { calls, fetch: async (url, opt) => { calls.push({ url, opt }); return respond(url); } }; };
+const ok = (body) => ({ ok: true, text: async () => body });
+const rej = (p, code) => p.then(() => assert.fail("must reject"), (e) => assert.equal(e.code, code));
+
+test("T1 実取得無効（既定）では、どの経路も通信しない", async () => {
+  const f = fake(() => ok("x")); const t = liveTransport(config(), { fetch: f.fetch, parsers: P });
+  assert.equal(t.live, false);
+  await rej(t.getRoster("2099-01-03"), "LIVE_DISABLED"); await rej(t.getPostTime("209901010101"), "LIVE_DISABLED"); await rej(t.getWinOddsRaw("209901010101"), "LIVE_DISABLED");
+  assert.equal(f.calls.length, 0);
+});
+test("T2 有効にしても取得先 URL が未設定なら通信しない（SOURCE_UNSET）", async () => {
+  const f = fake(() => ok("x")); const t = liveTransport({ ...config(), live_fetch_enabled: true }, { fetch: f.fetch, parsers: P });
+  await rej(t.getWinOddsRaw("209901010101"), "SOURCE_UNSET"); assert.equal(f.calls.length, 0);
+});
+test("T3 有効・URL 設定済みでも、出走表と発走時刻の解析器が未実装なら通信しない", async () => {
+  const f = fake(() => ok("x")); const t = liveTransport({ ...config(), live_fetch_enabled: true, source: SRC }, { fetch: f.fetch });
+  await rej(t.getRoster("2099-01-03"), "SOURCE_UNSET"); assert.equal(f.calls.length, 0);
+});
+test("T4 （合成）すべて揃えば、URL を埋めて1回だけ取得し、本文をそのまま返す", async () => {
+  const f = fake(() => ok("RAW")); let now = 0;
+  const t = liveTransport({ ...config(), live_fetch_enabled: true, source: SRC }, { fetch: f.fetch, parsers: P, now: () => now, sleep: async (ms) => { now += ms; } });
+  assert.equal(await t.getWinOddsRaw("209901010101"), "RAW");
+  assert.equal(f.calls[0].url, "https://example.invalid/odds?race_id=209901010101"); assert.equal(f.calls[0].opt.redirect, "error");
+  assert.equal((await t.getRoster("2099-01-03")).d, "2099-01-03"); assert.equal(f.calls[1].url, "https://example.invalid/list?d=20990103");
+});
+test("T5 （合成）連続の取得は最小間隔（1秒以上）を空ける", async () => {
+  const f = fake(() => ok("R")); let now = 0; const waits = [];
+  const t = liveTransport({ ...config(), live_fetch_enabled: true, source: SRC, min_request_interval_ms: 10 }, { fetch: f.fetch, parsers: P, now: () => now, sleep: async (ms) => { waits.push(ms); now += ms; } });
+  await t.getWinOddsRaw("209901010101"); await t.getWinOddsRaw("209901010102");
+  assert.deepEqual(waits, [1000], "設定が1秒未満でも1秒は空ける");
+});
+test("T6 （合成）失敗は再試行しない（1回で FETCH_FAILED）", async () => {
+  const f = fake(() => { throw new Error("net 777.7"); }); let now = 0;
+  const t = liveTransport({ ...config(), live_fetch_enabled: true, source: SRC }, { fetch: f.fetch, parsers: P, now: () => now, sleep: async (ms) => { now += ms; } });
+  await rej(t.getWinOddsRaw("209901010101"), "FETCH_FAILED"); assert.equal(f.calls.length, 1);
+  const g = fake(() => ({ ok: false, text: async () => "" })); const u = liveTransport({ ...config(), live_fetch_enabled: true, source: SRC }, { fetch: g.fetch, parsers: P, now: () => now, sleep: async (ms) => { now += ms; } });
+  await rej(u.getWinOddsRaw("209901010101"), "FETCH_FAILED"); assert.equal(g.calls.length, 1);
+});
+test("T7 不正な race_id・https 以外の URL では通信しない", async () => {
+  assert.throws(() => fillUrl(SRC.win_odds_url, { race_id: "2099../x" }), (e) => e.code === "BAD_INPUT");
+  assert.throws(() => fillUrl("http://example.invalid/{race_id}", { race_id: "209901010101" }), (e) => e.code === "SOURCE_UNSET");
+});
+test("T8 観測ジョブは SOURCE_UNSET を正常終了（0）とし、台帳に何も書かない", async () => {
+  const lines = []; setSink((l) => lines.push(l)); const dir = tmp();
+  const t = liveTransport({ ...config(), live_fetch_enabled: true }, {});
+  assert.equal(await runSegment({ config: config(), segmentId: 1, date: "2099-01-03", transport: t, clock: simClock("2099-01-03T09:00:00+09:00"), outDir: dir, runId: "t" }), 0);
+  assert.deepEqual(lines, ["VH_RUN_START segment=1", "VH_SOURCE_UNSET exit=0"]); assert.equal(readLedger(dir).length, 0);
+  setSink((l) => process.stdout.write(l + "\n"));
+});
+test("T9 同梱の設定は、実取得無効・取得先 URL 未設定・解析器未実装のまま", async () => {
+  const c = config(); assert.equal(c.live_fetch_enabled, false); assert.equal(c.adapter_version, "0.3.0");
+  assert.deepEqual(c.source, { win_odds_url: null, roster_url: null, post_time_url: null });
+  const { parsers } = await import("../adapter/src/sources.mjs"); assert.equal(parsers.roster, null); assert.equal(parsers.postTime, null);
+});
