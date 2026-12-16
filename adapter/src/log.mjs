@@ -5,6 +5,7 @@ const CODES = new Set([
   "VH_RUN_END", "VH_FATAL", "VH_SOURCE_UNSET",
   "VH_STORE_SKIPPED", "VH_STORE_DONE", "VH_STORE_EXISTS", "VH_STORE_FAILED",
   "VH_SAMPLE_SELECTED", "VH_SAMPLE_RECORDED", "VH_SAMPLE_REJECTED",
+  "VH_ACCESS_DENIED",
 ]);
 const KEYS = new Set(["segment", "races", "versions", "snapshots", "empty", "failed", "exit", "files", "selected", "recorded", "rejected"]);
 let sink = (line) => process.stdout.write(line + "\n");

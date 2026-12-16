@@ -20,6 +20,7 @@ export async function runSegment({ config, segmentId, date, transport, clock, ou
   catch (e) {
     if (e?.code === "LIVE_DISABLED") { event("VH_LIVE_DISABLED", { exit: 0 }); return 0; }
     if (e?.code === "SOURCE_UNSET") { event("VH_SOURCE_UNSET", { exit: 0 }); return 0; }
+    if (e?.code === "ACCESS_DENIED") return denied(ledger, outDir, "roster", null);
     ledger.append("roster_failed", { date, error: "ROSTER_FETCH_FAILED" });
     event("VH_FETCH_FAILED", { failed: 1, exit: 4 }); writeHead(outDir, ledger); return 4;
   }
@@ -60,7 +61,8 @@ export async function runSegment({ config, segmentId, date, transport, clock, ou
     await clock.sleepUntil(job.at);
     if (job.kind === "recheck") {
       let latest;
-      try { latest = await transport.getPostTime(job.race.race_id); } catch { latest = null; }
+      try { latest = await transport.getPostTime(job.race.race_id); }
+      catch (e) { if (e?.code === "ACCESS_DENIED") return denied(ledger, outDir, "post_time", job.race.race_id); latest = null; }
       if (latest && latest !== cur.post_time) plan(job.race, addVersion(job.race, latest));
       continue;
     }
@@ -70,7 +72,8 @@ export async function runSegment({ config, segmentId, date, transport, clock, ou
       const body = snapshotBody({ race: job.race, version: cur, startedAt, receivedAt: clock.now(), rawText: raw });
       ledger.append("odds_snapshot", body);
       if (body.odds_count === 0) counts.empty++; else counts.snapshots++;
-    } catch {
+    } catch (e) {
+      if (e?.code === "ACCESS_DENIED") return denied(ledger, outDir, "odds", job.race.race_id);
       ledger.append("fetch_failed", { race_id: job.race.race_id, schedule_version: cur.version, fetch_started_at: new Date(startedAt).toISOString(), error: "ODDS_FETCH_FAILED" });
       counts.failed++;
     }
@@ -78,6 +81,11 @@ export async function runSegment({ config, segmentId, date, transport, clock, ou
   writeHead(outDir, ledger);
   event("VH_RUN_END", counts);
   return 0;
+}
+// 取得元に拒否されたら、その場で観測をやめる（再試行・迂回なし）。拒否の事実だけを台帳に残す。
+function denied(ledger, outDir, stage, race_id) {
+  ledger.append("access_denied", { stage, race_id, error: "ACCESS_DENIED" });
+  event("VH_ACCESS_DENIED", { exit: 5 }); writeHead(outDir, ledger); return 5;
 }
 // 最新ヘッド。リポジトリ外保持の対象（保持の仕組みは権限付与のGO後）。
 function writeHead(outDir, ledger) {
