@@ -47,15 +47,15 @@ test("L5 ワークフローにデータを外へ出す経路がなく、書き�
   const y = readFileSync(new URL("../.github/workflows/vh-observe.yml", import.meta.url), "utf8").replace(/#.*$/gm, "");
   for (const bad of [/upload-artifact/, /actions\/cache/, /set -x/, /\becho\b/, /\bcat\b/, /\btee\b/, /ACTIONS_STEP_DEBUG/, /ACTIONS_RUNNER_DEBUG/, /\bpull_request/, /workflow_run/, /::(debug|notice|warning|error|group)/, /GITHUB_STEP_SUMMARY/, /\bnpm\b/, /force/])
     assert.ok(!bad.test(y), `forbidden: ${bad}`);
-  const obs = y.slice(y.indexOf("\n  observe:"), y.indexOf("\n  head:")); const head = y.slice(y.indexOf("\n  head:"));
+  const obs = y.slice(y.indexOf("\n  observe:"), y.indexOf("\n  head:")); const head = y.slice(y.indexOf("\n  head:"), y.indexOf("\n  verdict:"));
   assert.match(y.slice(0, y.indexOf("\njobs:")), /permissions:\s*\n\s*contents: read/);
   assert.ok(!/write/.test(obs), "observe は読み取りのみ"); assert.match(obs, /contents: read/);
   assert.equal((y.match(/:\s*write\b/g) || []).length, 1); assert.match(head, /permissions:\s*\n\s*contents: write/);
   assert.match(head, /needs: observe/);
-  for (const part of [obs, head]) assert.match(part, /if: vars\.VH_OBSERVE_ENABLED == 'true'/);
+  assert.match(obs, /if: vars\.VH_OBSERVE_ENABLED == 'true'/); assert.match(head, /if: \$\{\{ !cancelled\(\) && vars\.VH_OBSERVE_ENABLED == 'true'/);
   assert.equal((obs.match(/persist-credentials: false/g) || []).length, 2, "observe は資格情報を残さない");
   const runs = [...y.matchAll(/^\s*run:\s*(.+)$/gm)].map((m) => m[1].trim());
-  assert.deepEqual(runs, ["node --no-warnings adapter/bin/observe.mjs", "node --no-warnings adapter/bin/store.mjs", "node --no-warnings adapter/bin/head.mjs"]); // v0.3.0: store を追加
+  assert.deepEqual(runs, ["node --no-warnings adapter/bin/observe.mjs", "node --no-warnings adapter/bin/store.mjs", "node --no-warnings adapter/bin/head.mjs", "exit 1"]); // v0.3.0: store を追加 / v0.4.1: verdict（観測失敗の表示）を追加
 });
 test("L6 設定は実取得無効・窓は6〜5分前・取得は5分前までに終わる", () => {
   const c = config();
@@ -71,4 +71,24 @@ test("L7 秘密情報は store ステップの鍵1つだけで、observe の GIT
   assert.match(store, /VH_STORE_KEY: \$\{\{ secrets\.VH_STORE_DEPLOY_KEY \}\}/); assert.match(store, /VH_STORE_REPO: \$\{\{ vars\.VH_STORE_REPO \}\}/);
   assert.ok(obs.indexOf("- name: observe") < obs.indexOf("- name: store"), "store は observe の後");
   assert.ok(!/write/.test(obs));
+});
+
+test("L8 （v0.4.1）失敗・拒否の回も台帳を保存し、最後に失敗として示す。手動実行は segment と trial だけを受け取る", () => {
+  const y = readFileSync(new URL("../.github/workflows/vh-observe.yml", import.meta.url), "utf8").replace(/#.*$/gm, "");
+  const obs = y.slice(y.indexOf("\n  observe:"), y.indexOf("\n  head:")); const verdict = y.slice(y.indexOf("\n  verdict:"));
+  assert.match(obs.slice(obs.indexOf("- name: observe")), /continue-on-error: true/);
+  assert.match(obs.slice(obs.indexOf("- name: store")), /if: \$\{\{ !cancelled\(\) \}\}/);
+  assert.match(obs, /obs_outcome: \$\{\{ steps\.obs\.outcome \}\}/);
+  assert.match(verdict, /needs\.observe\.outputs\.obs_outcome == 'failure'/); assert.match(verdict, /permissions: \{\}/);
+  const on = y.slice(0, y.indexOf("\npermissions:"));
+  assert.match(on, /workflow_dispatch:/); assert.deepEqual([...on.matchAll(/^ {6}([a-z_]+):\s*$/gm)].map((m) => m[1]), ["segment", "trial"]);
+  assert.match(obs, /VH_TRIAL: \$\{\{ github\.event_name == 'workflow_dispatch' && inputs\.trial && '1' \|\| '0' \}\}/);
+});
+test("L9 （v0.4.1）試運転の上書きは「手動実行 かつ trial=1」のときだけ。定時実行で VH_TRIAL=1 でも実取得しない", () => {
+  const src = readFileSync(new URL("../adapter/bin/observe.mjs", import.meta.url), "utf8");
+  assert.match(src, /const trial = process\.env\.GITHUB_EVENT_NAME === "workflow_dispatch" && process\.env\.VH_TRIAL === "1";/);
+  assert.equal((src.match(/live_fetch_enabled = true/g) || []).length, 1);
+  const d = tmp();
+  const r = spawnSync(process.execPath, ["--no-warnings", new URL("../adapter/bin/observe.mjs", import.meta.url).pathname], { encoding: "utf8", env: { ...process.env, VH_SEGMENT: "1", VH_OUT_DIR: d, VH_TRIAL: "1", GITHUB_EVENT_NAME: "schedule" } });
+  assert.equal(r.status, 0); assert.equal((r.stdout + r.stderr).trim(), "VH_RUN_START segment=1\nVH_LIVE_DISABLED exit=0");
 });

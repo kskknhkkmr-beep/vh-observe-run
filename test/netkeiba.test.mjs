@@ -105,3 +105,14 @@ test("N13 観測ジョブ：オッズ取得で拒否されたら、その場で�
   const led = readLedger(dir); assert.equal(led.at(-1).type ?? led.at(-1).kind ?? led.at(-1).event, "access_denied");
   assert.ok(lines.includes("VH_ACCESS_DENIED exit=5"));
 });
+test("N14 （v0.4.1）試運転（maxRaces=1）は、窓がまだ始まっていない最初の1レースだけを観測する", async () => {
+  setSink(() => {}); const dir = tmp();
+  const clock = simClock("2099-01-03T10:00:00+09:00"); // 10:05 発走の窓（09:59）は過ぎている
+  const races = ["10:05", "10:35", "11:05"].map((t, i) => ({ race_id: `20990601010${i + 1}`, post_time: `2099-01-03T${t}:00+09:00`, horses: [{ horse_number: 1, horse_id: `S${i}` }] }));
+  const seen = [];
+  const transport = { getRoster: async () => ({ races }), getPostTime: async (id) => races.find((r) => r.race_id === id).post_time,
+    getWinOddsRaw: async (id) => { seen.push(id); return oddsRaw(1); } };
+  assert.equal(await runSegment({ config: config(), segmentId: 1, date: D, transport, clock, outDir: dir, runId: "trial-t", maxRaces: 1 }), 0);
+  setSink((l) => process.stdout.write(l + "\n"));
+  assert.deepEqual([...new Set(seen)], ["209906010102"]); assert.equal(seen.length, config().poll_offsets_sec.length);
+});

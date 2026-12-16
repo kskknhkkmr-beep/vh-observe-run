@@ -6,6 +6,16 @@ on:
   schedule:
     - cron: '20 0 * * 0,6'   # 09:20 JST セグメント1
     - cron: '50 3 * * 0,6'   # 12:50 JST セグメント2
+  workflow_dispatch:         # 手動実行。オーナーだけが押す。trial=true のときだけ、その1回に限り実取得する（最初の1レース）
+    inputs:
+      segment:
+        type: choice
+        options: ['1', '2']
+        default: '1'
+        required: true
+      trial:
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -14,7 +24,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 240
     concurrency:
-      group: vh-observe-${{ github.event.schedule }}
+      group: vh-observe-${{ github.event.schedule || 'dispatch' }}
       cancel-in-progress: false
     permissions:
       contents: read
@@ -22,6 +32,7 @@ jobs:
       head_seq: ${{ steps.obs.outputs.head_seq }}
       head_hash: ${{ steps.obs.outputs.head_hash }}
       head_run: ${{ steps.obs.outputs.head_run }}
+      obs_outcome: ${{ steps.obs.outcome }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -33,21 +44,24 @@ jobs:
           persist-credentials: false
       - name: observe
         id: obs
+        continue-on-error: true    # 失敗・拒否の回も、台帳を store と vh-head へ渡すため（最後の verdict ジョブで失敗として示す）
         env:
-          VH_SEGMENT: ${{ github.event.schedule == '20 0 * * 0,6' && '1' || '2' }}
+          VH_SEGMENT: ${{ github.event_name == 'workflow_dispatch' && inputs.segment || (github.event.schedule == '20 0 * * 0,6' && '1' || '2') }}
+          VH_TRIAL: ${{ github.event_name == 'workflow_dispatch' && inputs.trial && '1' || '0' }}
           VH_OUT_DIR: ${{ runner.temp }}/vh-out
           VH_HEAD_FILE: vh-head/heads.jsonl
         run: node --no-warnings adapter/bin/observe.mjs
       - name: store
+        if: ${{ !cancelled() }}
         env:
-          VH_SEGMENT: ${{ github.event.schedule == '20 0 * * 0,6' && '1' || '2' }}
+          VH_SEGMENT: ${{ github.event_name == 'workflow_dispatch' && inputs.segment || (github.event.schedule == '20 0 * * 0,6' && '1' || '2') }}
           VH_OUT_DIR: ${{ runner.temp }}/vh-out
           VH_STORE_REPO: ${{ vars.VH_STORE_REPO }}
           VH_STORE_KEY: ${{ secrets.VH_STORE_DEPLOY_KEY }}
         run: node --no-warnings adapter/bin/store.mjs
   head:
     needs: observe
-    if: vars.VH_OBSERVE_ENABLED == 'true' && needs.observe.outputs.head_hash != ''
+    if: ${{ !cancelled() && vars.VH_OBSERVE_ENABLED == 'true' && needs.observe.outputs.head_hash != '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     concurrency:
@@ -71,3 +85,12 @@ jobs:
           VH_HEAD_DIR: vh-head
           VH_HEAD_PUSH: '1'
         run: node --no-warnings adapter/bin/head.mjs
+  verdict:
+    needs: [observe, head]
+    if: ${{ !cancelled() && vars.VH_OBSERVE_ENABLED == 'true' && needs.observe.outputs.obs_outcome == 'failure' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    permissions: {}
+    steps:
+      - name: observe-failed
+        run: exit 1
