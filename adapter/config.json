@@ -1,6 +1,6 @@
 {
   "adapter": "vh-observe",
-  "adapter_version": "0.4.0",
+  "adapter_version": "0.4.1",
   "spec_ref": "v0.2.2",
   "live_fetch_enabled": false,
   "window_start_sec_before_post": 360,
@@ -48,5 +48,5 @@
   "store": {
     "path_prefix": "observations"
   },
-  "user_agent": "vh-observe/0.4.0 (+https://github.com/kskknhkkmr-beep/vh-observe-run)"
+  "user_agent": "vh-observe/0.4.1 (+https://github.com/kskknhkkmr-beep/vh-observe-run)"
 }

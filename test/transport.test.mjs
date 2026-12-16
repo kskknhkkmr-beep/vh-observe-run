@@ -58,10 +58,10 @@ test("T8 観測ジョブは SOURCE_UNSET を正常終了（0）とし、台帳�
   setSink((l) => process.stdout.write(l + "\n"));
 });
 test("T9 同梱の設定は、実取得無効のまま。取得先は netkeiba の3経路（https のみ）、名乗りは観測用の正直な User-Agent", async () => {
-  const c = config(); assert.equal(c.live_fetch_enabled, false); assert.equal(c.adapter_version, "0.4.0");
+  const c = config(); assert.equal(c.live_fetch_enabled, false); assert.equal(c.adapter_version, "0.4.1");
   assert.deepEqual(Object.keys(c.source).sort(), ["post_time_url", "roster_url", "win_odds_url"]);
   for (const u of Object.values(c.source)) assert.match(u, /^https:\/\/(db|race|race\.sp)\.netkeiba\.com\//);
-  assert.equal(c.user_agent, "vh-observe/0.4.0 (+https://github.com/kskknhkkmr-beep/vh-observe-run)");
+  assert.equal(c.user_agent, "vh-observe/0.4.1 (+https://github.com/kskknhkkmr-beep/vh-observe-run)");
   assert.doesNotMatch(c.user_agent, /Mozilla|Chrome|Safari|AppleWebKit/);
   const { parsers } = await import("../adapter/src/sources.mjs"); assert.equal(typeof parsers.roster, "function"); assert.equal(typeof parsers.postTime, "function");
 });

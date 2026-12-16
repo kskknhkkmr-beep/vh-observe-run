@@ -7,7 +7,7 @@ import { snapshotBody } from "./parse.mjs";
 const hm = (iso, tz = 9) => { const d = new Date(Date.parse(iso) + tz * 3600e3); return d.toISOString().slice(11, 16); };
 
 // 1回の観測ジョブ（1セグメント）。判定（窓内の版の選択・除外）は封印済みロジックの仕事で、ここではしない。
-export async function runSegment({ config, segmentId, date, transport, clock, outDir, runId, externalHead = null }) {
+export async function runSegment({ config, segmentId, date, transport, clock, outDir, runId, externalHead = null, maxRaces = Infinity }) {
   const seg = config.segments.find((s) => s.id === segmentId);
   const counts = { segment: segmentId, races: 0, versions: 0, snapshots: 0, empty: 0, failed: 0 };
   event("VH_RUN_START", { segment: segmentId });
@@ -27,7 +27,10 @@ export async function runSegment({ config, segmentId, date, transport, clock, ou
   const W0 = config.window_start_sec_before_post * 1000;
   const inSeg = (postIso) => { const w = hm(new Date(Date.parse(postIso) - W0).toISOString()); return w >= seg.window_start_from && w < seg.window_start_until; };
   const races = roster.races.filter((r) => inSeg(r.post_time))
-    .sort((a, b) => Date.parse(a.post_time) - Date.parse(b.post_time) || a.race_id.localeCompare(b.race_id));
+    .sort((a, b) => Date.parse(a.post_time) - Date.parse(b.post_time) || a.race_id.localeCompare(b.race_id))
+    // 試運転（maxRaces 指定時）は、窓がまだ始まっていないレースから先頭の maxRaces 件だけ
+    .filter((r) => maxRaces === Infinity || Date.parse(r.post_time) - W0 > clock.now())
+    .slice(0, maxRaces);
   const capturedAt = clock.now();
   ledger.append("roster_snapshot", {
     date, segment: segmentId, captured_at: new Date(capturedAt).toISOString(),
