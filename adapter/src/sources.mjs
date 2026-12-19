@@ -41,12 +41,13 @@ export function parseShutuba(html, race_id, date) {
 
 // 一覧に race_id が無い日（未来の開催日）は、会場ごとに 11R の出馬表を探して開催回・日を特定する（既存 VH の方式）。
 // 土曜は奇数日目、日曜は偶数日目。見つかった時点でその会場の探索をやめる。
+// v0.4.3：開催回は 1〜6 回まで探す（v0.4.2 までは 1〜4 回で、5回開催の場が取れなかった）。
 export function probeCandidates(date, venue) {
   const [y, m, d] = date.split("-").map(Number);
   const sat = new Date(Date.UTC(y, m - 1, d)).getUTCDay() === 6;
   const days = sat ? [1, 3, 5, 7, 9] : [2, 4, 6, 8, 10];
   const out = [];
-  for (let meet = 1; meet <= 4; meet++) for (const dd of days) out.push(`${y}${venue}${String(meet).padStart(2, "0")}${String(dd).padStart(2, "0")}`);
+  for (let meet = 1; meet <= 6; meet++) for (const dd of days) out.push(`${y}${venue}${String(meet).padStart(2, "0")}${String(dd).padStart(2, "0")}`);
   return { prefixes: out, dateText: `${m}月${d}日` };
 }
 

@@ -44,7 +44,7 @@ const resp = (body, { status = 200, ct = "text/html; charset=utf-8" } = {}) => (
 const SITE = (pages) => { const calls = []; return { calls, fetch: async (url, opt) => { calls.push({ url, opt }); const p = pages(url); if (!p) return resp("", { status: 404 }); return p; } }; };
 const live = (site, extra = {}) => { let now = 0; const t = liveTransport({ ...config(), live_fetch_enabled: true, ...extra }, { fetch: site.fetch, now: () => now, sleep: async (ms) => { now += ms; } }); return t; };
 
-test("N7 出走表：一覧→各出馬表の順に読み、発走時刻と馬が揃ったレースだけを返す。名乗りは正直な User-Agent", async () => {
+test("N7 出走表：一覧→各出馬表の順に読み、発走時刻と馬が揃ったレースだけを返す。名乗りは設定どおり（スマホ版のページだけ user_agent_sp）", async () => {
   const site = SITE((u) => {
     if (u.includes("/race/list/20990103/")) return resp(list(["209906010101", "209906010102"]));
     if (u.endsWith("race_id=209906010101")) return resp(shutuba("10:05", [row(1, 1, "2099100001"), row(2, 2, "2099100002")]));
@@ -54,7 +54,7 @@ test("N7 出走表：一覧→各出馬表の順に読み、発走時刻と馬�
   assert.deepEqual(r.races.map((x) => x.race_id), ["209906010101"]);
   assert.equal(r.races[0].post_time, "2099-01-03T10:05:00+09:00");
   assert.equal(site.calls.length, 3);
-  for (const c of site.calls) { assert.equal(c.opt.headers["User-Agent"], config().user_agent); assert.equal(c.opt.redirect, "error"); }
+  for (const c of site.calls) { assert.equal(c.opt.headers["User-Agent"], /\/\/race\.sp\./.test(c.url) ? config().user_agent_sp : config().user_agent); assert.equal(c.opt.redirect, "error"); }
 });
 test("N8 出走表：一覧に ID が無い日は、会場ごとに 11R を探して開催日を特定する（見つかったら探索をやめる）", async () => {
   const site = SITE((u) => {
@@ -86,7 +86,7 @@ test("N11 EUC-JP のページ（DB）を正しく読む", () => {
   assert.ok(decodeBody(euc).endsWith("あ"));
   assert.equal(decodeBody(new TextEncoder().encode("い"), "text/html; charset=utf-8"), "い");
 });
-test("N12 名乗りが観測用の形式でない（ブラウザ偽装など）なら、通信せずに止まる", async () => {
+test("N12 名乗りが観測用の形式でも Chrome の形式でもない（崩れた形など）なら、通信せずに止まる", async () => {
   const site = SITE(() => resp("x"));
   const t = live(site, { user_agent: "Mozilla/5.0 (Windows NT 10.0) Chrome/124.0" });
   await assert.rejects(t.getWinOddsRaw("209906010101"), (e) => e.code === "SOURCE_UNSET"); assert.equal(site.calls.length, 0);

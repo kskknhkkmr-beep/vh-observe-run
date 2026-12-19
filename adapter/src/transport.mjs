@@ -1,7 +1,7 @@
 // 実取得の経路（v0.4.0）。設定 live_fetch_enabled が false の間は一切通信しない。
 // 有効化しても、取得先 URL（config.source）と解析器（sources.mjs）が揃うまでは通信しない。
 // 通信は1本ずつ、最小間隔を空け、タイムアウトで打ち切り、再試行しない。
-// 名乗り：ブラウザに偽装せず、config.user_agent（観測用であることと連絡先リポジトリ）をそのまま送る。
+// 名乗り：config.user_agent をそのまま送る（スマホ版のページだけ config.user_agent_sp）。v0.4.3 からは Chrome の形式も可（オーナー決定）。
 // 拒否（HTTP 401/403/429）を一度でも受けたら、以後この実行では一切通信しない（ACCESS_DENIED）。迂回・再試行はしない。
 // v0.4.2：拒否の番号（401/403/429 のどれか）だけを status として持たせる。応答本文は読まない。
 import { parsers } from "./sources.mjs";
@@ -10,7 +10,8 @@ const refuseAll = (code) => { const r = async () => { throw fail(code); }; retur
 const RACE_ID = /^\d{12}$/;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const DENY = new Set([401, 403, 429]);
-const UA = /^vh-observe\/\d+\.\d+\.\d+ \(\+https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\)$/;
+// v0.4.3（オーナー決定 2026-12-19）：名乗りは、観測用の形式か、Chrome の形式のどちらかだけを通す。それ以外の文字列は通信せずに止める。
+const UA = /^(vh-observe\/\d+\.\d+\.\d+ \(\+https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\)|Mozilla\/5\.0 \((Windows NT 10\.0; Win64; x64|Linux; Android \d+; [A-Za-z0-9 ]+)\) AppleWebKit\/537\.36 \(KHTML, like Gecko\) Chrome\/\d+\.0\.0\.0 (Mobile )?Safari\/537\.36)$/;
 export function fillUrl(tpl, { race_id, date }) {
   if (typeof tpl !== "string" || !/^https:\/\/[^\s]+$/.test(tpl)) throw fail("SOURCE_UNSET");
   if (race_id !== undefined && !RACE_ID.test(String(race_id))) throw fail("BAD_INPUT");
@@ -30,6 +31,9 @@ export function liveTransport(config, deps = {}) {
   const ps = deps.parsers ?? parsers;
   if (!src.win_odds_url || !src.roster_url || !src.post_time_url || typeof ps.roster !== "function" || typeof ps.postTime !== "function") return refuseAll("SOURCE_UNSET");
   if (typeof config.user_agent !== "string" || !UA.test(config.user_agent)) return refuseAll("SOURCE_UNSET");
+  const uaSp = config.user_agent_sp ?? config.user_agent;
+  if (typeof uaSp !== "string" || !UA.test(uaSp)) return refuseAll("SOURCE_UNSET");
+  const uaFor = (url) => (/^https:\/\/[a-z.]*\.sp\.netkeiba\.com\//.test(url) ? uaSp : config.user_agent);
   const fetchFn = deps.fetch ?? globalThis.fetch;
   const now = deps.now ?? (() => Date.now());
   const sleep = deps.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
@@ -45,7 +49,7 @@ export function liveTransport(config, deps = {}) {
     last = now();
     const ac = new AbortController(); const t = setTimeout(() => ac.abort(), timeoutMs);
     let res;
-    try { res = await fetchFn(url, { signal: ac.signal, redirect: "error", headers: { "User-Agent": config.user_agent } }); }
+    try { res = await fetchFn(url, { signal: ac.signal, redirect: "error", headers: { "User-Agent": uaFor(url), "Accept-Language": "ja,en-US;q=0.9" } }); }
     catch { clearTimeout(t); throw fail("FETCH_FAILED"); }
     try {
       if (res && DENY.has(res.status)) { denied = true; deniedStatus = res.status; throw fail("ACCESS_DENIED", deniedStatus); }
