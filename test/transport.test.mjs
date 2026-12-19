@@ -57,11 +57,11 @@ test("T8 観測ジョブは SOURCE_UNSET を正常終了（0）とし、台帳�
   assert.deepEqual(lines, ["VH_RUN_START segment=1", "VH_SOURCE_UNSET exit=0"]); assert.equal(readLedger(dir).length, 0);
   setSink((l) => process.stdout.write(l + "\n"));
 });
-test("T9 同梱の設定は、実取得無効のまま。取得先は netkeiba の3経路（https のみ）、名乗りは観測用の正直な User-Agent", async () => {
-  const c = config(); assert.equal(c.live_fetch_enabled, false); assert.equal(c.adapter_version, "0.4.1");
+test("T9 同梱の設定は、実取得無効のまま。取得先は netkeiba の3経路（https のみ）、名乗りは Chrome の形式（v0.4.3 オーナー決定）", async () => {
+  const c = config(); assert.equal(c.live_fetch_enabled, false); assert.equal(c.adapter_version, "0.4.3");
   assert.deepEqual(Object.keys(c.source).sort(), ["post_time_url", "roster_url", "win_odds_url"]);
   for (const u of Object.values(c.source)) assert.match(u, /^https:\/\/(db|race|race\.sp)\.netkeiba\.com\//);
-  assert.equal(c.user_agent, "vh-observe/0.4.1 (+https://github.com/kskknhkkmr-beep/vh-observe-run)");
-  assert.doesNotMatch(c.user_agent, /Mozilla|Chrome|Safari|AppleWebKit/);
+  assert.equal(c.user_agent, "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36");
+  assert.equal(c.user_agent_sp, "Mozilla/5.0 (Linux; Android 11; Pixel 5) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36");
   const { parsers } = await import("../adapter/src/sources.mjs"); assert.equal(typeof parsers.roster, "function"); assert.equal(typeof parsers.postTime, "function");
 });
