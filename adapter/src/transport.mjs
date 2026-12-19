@@ -3,8 +3,9 @@
 // 通信は1本ずつ、最小間隔を空け、タイムアウトで打ち切り、再試行しない。
 // 名乗り：ブラウザに偽装せず、config.user_agent（観測用であることと連絡先リポジトリ）をそのまま送る。
 // 拒否（HTTP 401/403/429）を一度でも受けたら、以後この実行では一切通信しない（ACCESS_DENIED）。迂回・再試行はしない。
+// v0.4.2：拒否の番号（401/403/429 のどれか）だけを status として持たせる。応答本文は読まない。
 import { parsers } from "./sources.mjs";
-const fail = (code) => Object.assign(new Error(code), { code });
+const fail = (code, status) => Object.assign(new Error(code), status === undefined ? { code } : { code, status });
 const refuseAll = (code) => { const r = async () => { throw fail(code); }; return { getRoster: r, getPostTime: r, getWinOddsRaw: r, live: false }; };
 const RACE_ID = /^\d{12}$/;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -36,9 +37,10 @@ export function liveTransport(config, deps = {}) {
   const timeoutMs = Math.max(1, Number(config.fetch_timeout_sec) || 10) * 1000;
   let last = -Infinity;
   let denied = false;
+  let deniedStatus;
   let rosterDate = null;
   const get = async (url) => {
-    if (denied) throw fail("ACCESS_DENIED");
+    if (denied) throw fail("ACCESS_DENIED", deniedStatus);
     const wait = last + gap - now(); if (wait > 0) await sleep(wait);
     last = now();
     const ac = new AbortController(); const t = setTimeout(() => ac.abort(), timeoutMs);
@@ -46,7 +48,7 @@ export function liveTransport(config, deps = {}) {
     try { res = await fetchFn(url, { signal: ac.signal, redirect: "error", headers: { "User-Agent": config.user_agent } }); }
     catch { clearTimeout(t); throw fail("FETCH_FAILED"); }
     try {
-      if (res && DENY.has(res.status)) { denied = true; throw fail("ACCESS_DENIED"); }
+      if (res && DENY.has(res.status)) { denied = true; deniedStatus = res.status; throw fail("ACCESS_DENIED", deniedStatus); }
       if (!res || !res.ok) throw fail("FETCH_FAILED");
       const buf = new Uint8Array(await res.arrayBuffer());
       return decodeBody(buf, res.headers?.get?.("content-type") ?? "");

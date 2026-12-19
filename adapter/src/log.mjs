@@ -7,7 +7,7 @@ const CODES = new Set([
   "VH_SAMPLE_SELECTED", "VH_SAMPLE_RECORDED", "VH_SAMPLE_REJECTED",
   "VH_ACCESS_DENIED",
 ]);
-const KEYS = new Set(["segment", "races", "versions", "snapshots", "empty", "failed", "exit", "files", "selected", "recorded", "rejected"]);
+const KEYS = new Set(["segment", "races", "versions", "snapshots", "empty", "failed", "exit", "files", "selected", "recorded", "rejected", "status"]);
 let sink = (line) => process.stdout.write(line + "\n");
 export function setSink(fn) { sink = fn; }
 export function event(code, counts = {}) {
