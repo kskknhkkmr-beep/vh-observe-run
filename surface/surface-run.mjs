@@ -15,12 +15,15 @@ import {liveDeps} from './live-bridge.mjs';
 // Same start cutoffs as surface-start-gate (09:20–09:30, 12:50–13:00 JST).
 const SLOT={1:{start:560,cutoff:570},2:{start:770,cutoff:780}};
 const HEX40=/^[0-9a-f]{40}$/;
+const realDay=d=>typeof d==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(d)&&new Date(d+'T00:00:00Z').toISOString().slice(0,10)===d;
 
 export function loadConfig(p){
  const c=JSON.parse(readFileSync(p,'utf8'));
- const ok=c&&typeof c.control==='string'&&HEX40.test(c.expectedCommit??'')&&Array.isArray(c.raceDays)&&c.raceDays.every(d=>/^\d{4}-\d{2}-\d{2}$/.test(d))
+ const ok=c&&typeof c.control==='string'&&HEX40.test(c.expectedCommit??'')&&Array.isArray(c.raceDays)&&c.raceDays.length>0&&c.raceDays.every(realDay)
   &&c.remotes&&['private','public'].every(n=>c.remotes[n]&&typeof c.remotes[n].url==='string'&&/^[A-Za-z0-9._-]+$/.test(c.remotes[n].branch??''))
-  &&c.remotes.public.branch!=='main'&&typeof c.outbox==='string'&&typeof c.sshKey==='string';
+  &&c.remotes.public.branch!=='main'&&typeof c.outbox==='string'&&typeof c.sshKey==='string'
+  // Trial label (owner 12/21 13:26: the 12/26-28 records are a trial and do not count toward 500R).
+  &&c.series==='trial'&&c.counts_for_500R===false;
  // The public store is a dedicated branch (never the code branch 'main' of vh-observe-run).
  if(!ok)throw Error('bad_config');
  return c;
@@ -75,6 +78,6 @@ if(isMain){
  const git=(cwd,args)=>spawnSync('git',args,{cwd,encoding:'utf8',env});
  const clock={now:()=>Date.now(),sleepUntil:t=>new Promise(r=>setTimeout(r,Math.max(0,t-Date.now())))};
  runSlot({config,segment:seg,installedCommit:head.stdout.trim(),fetch:globalThis.fetch,notify:fileNotifier(config.outbox),git,clock})
-  .then(r=>{process.stdout.write('VH_SLOT '+(r.ok?'ok':r.stage??'stopped')+'\n');if(!r.ok&&!['not_race_day'].includes(r.stage))process.exitCode=1;})
+  .then(r=>{process.stdout.write('VH_SLOT '+(r.ok?'ok':r.stage??'stopped')+' series=trial counts_for_500R=false\n');if(!r.ok&&!['not_race_day'].includes(r.stage))process.exitCode=1;})
   .catch(()=>{process.stdout.write('VH_SLOT error\n');process.exitCode=1;});
 }
