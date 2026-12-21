@@ -10,3 +10,4 @@ export function liveDeps({fetch,clock,sleep}){
  return {config,clock,transport:liveTransport(config,{fetch,now:clock.now,sleep:sleep??(ms=>clock.sleepUntil(clock.now()+ms))})};
 }
 export const adapterVersion=CONFIG.adapter_version;
+

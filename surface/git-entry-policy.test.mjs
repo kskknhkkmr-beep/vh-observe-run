@@ -30,3 +30,4 @@ test('launcher throw fails closed and cannot be retried',()=>{
  assert.throws(()=>run('C:/fixture','clone','fixture'),e=>e.message.includes('process_error')&&!e.message.includes('secret'));
  assert.throws(()=>run('C:/fixture','clone','fixture'),/runner_stopped_no_retry/);assert.equal(calls,1);
 });
+

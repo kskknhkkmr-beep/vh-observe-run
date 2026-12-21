@@ -50,3 +50,4 @@ export async function runOwnerApprovedFixture({authorityRoot,authorityPin,root,c
   return {...outcome,authorityConsumed:true,evaluation_eligible:false};
  }catch(e){return reject(e.message,{authorityConsumed:reserved});}
 }
+

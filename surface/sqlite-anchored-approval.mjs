@@ -72,3 +72,4 @@ export async function consumeAnchoredAndRehearse({root,controlRoot,witnessRoot,g
   return {...outcome,consumed:true,evaluation_eligible:false};
  }catch(e){return reject(e.message,{consumed:consumed||witnessReserved});}
 }
+

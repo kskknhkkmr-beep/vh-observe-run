@@ -1,8 +1,8 @@
 // Review candidate only. No executable entry point and no default process launcher.
 import {join} from 'node:path';
 import {pickWindowsEnv,sanitizedFailure} from './git-diagnostic.mjs';
-const verbs=new Set(['clone','rev-parse','ls-tree','read-tree','add','diff','show','commit','push']);
-const sides=new Set(['private','public']);
+const verbs=new Set(['clone','rev-parse','ls-tree','read-tree','add','diff','show','commit','push','ls-remote']);
+const sides=new Set(['private','public','signal']);
 function quote(p){
  const s=p.replaceAll('\\','/');
  if(!/^[A-Za-z0-9_ .:/-]+$/.test(s))throw Error('invalid_path');
@@ -32,3 +32,4 @@ export function makeReviewedRunner({side,root,env,launch}){
   return q.stdout;
  };
 }
+

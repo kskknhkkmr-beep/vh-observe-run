@@ -34,3 +34,4 @@ jobs:
           [ -d signal/vh ] || { echo 'no signal/vh, nothing to commit'; exit 0; }
           git add signal/vh
           git diff --cached --quiet || { git commit -m "vh: missing signal"; git push; }
+

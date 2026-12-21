@@ -36,3 +36,4 @@ export function reserveWitness(root,identity,{reviewSha,grantId,signature,consum
   return {ok:false,reason:'witness_write_uncertain_or_unavailable',consumed:true};
  }
 }
+

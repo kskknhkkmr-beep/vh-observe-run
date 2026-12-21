@@ -5,8 +5,7 @@
   "expectedCommit": "0000000000000000000000000000000000000000",
   "raceDays": [
     "2026-12-26",
-    "2026-12-27",
-    "2026-12-28"
+    "2026-12-27"
   ],
   "initialBases": {
     "private": "0000000000000000000000000000000000000000",
@@ -15,13 +14,19 @@
   "remotes": {
     "private": {
       "url": "git@github.com:kskknhkkmr-beep/vh-observe-store.git",
-      "branch": "main"
+      "branch": "main",
+      "sshKey": "C:\\Users\\USER\\.ssh\\vh_store_ed25519"
     },
     "public": {
       "url": "git@github.com:kskknhkkmr-beep/vh-observe-run.git",
-      "branch": "vh-trial-head"
+      "branch": "vh-trial-head",
+      "sshKey": "C:\\Users\\USER\\.ssh\\vh_public_ed25519"
+    },
+    "signal": {
+      "url": "git@github.com:kskknhkkmr-beep/hub-signal.git",
+      "branch": "main",
+      "sshKey": "C:\\Users\\USER\\.ssh\\vh_signal_ed25519"
     }
   },
-  "sshKey": "C:\\Users\\USER\\.ssh\\vh_store_ed25519",
   "outbox": "C:\\vh\\outbox"
 }

@@ -12,6 +12,14 @@ if(!Array.isArray(days)||days.length===0||!days.every(realDay))throw Error('vh/r
 // The slot comes from which schedule fired (VH_SEGMENT set by the workflow), not from the clock (umi rev3 point 2).
 const segment=Number(process.env.VH_SEGMENT);if(![1,2].includes(segment))throw Error('VH_SEGMENT must be 1 or 2');
 const j=new Date((process.env.VH_NOW?Number(process.env.VH_NOW):Date.now())+9*3600e3),date=j.toISOString().slice(0,10);
-const signals=existsSync(dir)?readdirSync(dir).filter(n=>n.endsWith('.json')).map(n=>JSON.parse(readFileSync(join(dir,n),'utf8'))):[];
+const signals=[];let invalid=0;
+for(const n of existsSync(dir)?readdirSync(dir).filter(n=>n.endsWith('.json')):[]){
+ try{const v=JSON.parse(readFileSync(join(dir,n),'utf8'));const canonical=JSON.parse(toWire(v));
+  if(Object.keys(v).length!==9||Object.keys(canonical).some(k=>canonical[k]!==v[k]))throw Error('invalid');
+  signals.push(v);
+ }catch{invalid++;}
+}
+if(invalid)console.error('VH_SIGNAL_INVALID_RECORDS '+invalid);
 const m=missingCheck({signals,date,segment,raceDays:days});
 if(m){mkdirSync(dir,{recursive:true});writeFileSync(join(dir,`${date}-seg${segment}-missing.json`),toWire(m)+'\n',{flag:'wx'});}
+

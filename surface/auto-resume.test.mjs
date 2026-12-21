@@ -183,3 +183,4 @@ test('W3 owner resume after a 401 halt: the next race day runs again; broken rec
  clearHalt({control:g.control,date:days[2],segment:1,notify:fileNotifier(join(g.control,'outbox'))});
  assert.equal((await g.slot(days[2],1)).stage,'halted');
 });
+

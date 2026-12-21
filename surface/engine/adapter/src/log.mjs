@@ -28,3 +28,4 @@ export function installGuard(exit = (c) => process.exit(c)) {
   process.on("uncaughtException", fatal);
   process.on("unhandledRejection", fatal);
 }
+

@@ -6,3 +6,4 @@ export function canon(v) {
   return "{" + Object.keys(v).sort().map((k) => JSON.stringify(k) + ":" + canon(v[k])).join(",") + "}";
 }
 export const sha256 = (s) => createHash("sha256").update(s).digest("hex");
+

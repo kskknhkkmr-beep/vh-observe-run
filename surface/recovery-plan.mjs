@@ -57,3 +57,4 @@ export function inspectRecovery(root){
   return {status:'review_ready_not_authorized',actionsExecuted:0,evaluation_eligible:false,run,httpStatus:last.body.http_status,privateCommit:pv,publicCommit:pu,privateAnchor:h,publicAnchor:old,sourcePermissionRequired:true,ownerApprovalRequired:true,automaticResume:false};
  }catch(e){return blocked(e.message);}
 }
+

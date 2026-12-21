@@ -89,3 +89,4 @@ export async function offlineRun(root,{date,segment,mode,minute,enabled=true,gen
  }catch(e){return hold('invalid_or_incomplete');}
  finally{rmSync(lock);}
 }
+
