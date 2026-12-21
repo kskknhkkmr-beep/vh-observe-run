@@ -78,3 +78,4 @@ test('disabled or expired fixture approval cannot consume owner marker',async t=
  assert.equal((await f.run({now:now+2000})).reason,'authority_time_invalid');
  assert.deepEqual(readdirSync(f.authorityRoot),['authority.json']);
 });
+

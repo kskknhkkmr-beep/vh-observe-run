@@ -39,3 +39,4 @@ export function planHead({ledgerPath,headBytes,storeReceipt,priorBytes,expectedP
     next:Buffer.concat([priorBytes,Buffer.from(JSON.stringify(h)+'\n')])};
  }catch{return fail('invalid_or_missing_data');}
 }
+

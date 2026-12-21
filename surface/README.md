@@ -23,3 +23,4 @@
 - Windows・Surface 上での実行、ssh、自動起動、スリープ復帰
 - 実 GitHub への保存（connect の接続試験が先）、hub-signal への実書き込み（鍵の登録が先）
 - 見張り（hub-signal-watch.yml）は下書き。hub-signal への配置はオーナー承認が要る
+

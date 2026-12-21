@@ -20,8 +20,9 @@ export function classifyGitFailure(q){
  if(/cannot run ssh|cannot spawn ssh|unable to fork/i.test(s))return 'ssh_process_failure';
  return 'unclassified_git_failure';
 }
-const sides=new Set(['private','public']);const steps=new Set(['clone','rev-parse','ls-tree','read-tree','add','diff','show','commit','push']);
+const sides=new Set(['private','public','signal']);const steps=new Set(['clone','rev-parse','ls-tree','read-tree','add','diff','show','commit','push','ls-remote']);
 export function sanitizedFailure(side,verb,q){
  if(!sides.has(side)||!steps.has(verb))throw Error('invalid_diagnostic_label');
  return {side,verb,category:classifyGitFailure(q),exitCode:Number.isInteger(q.status)?q.status:null};
 }
+

@@ -24,3 +24,4 @@ export function snapshotBody({ race, version, startedAt, receivedAt, rawText }) 
   body.input_fingerprint = sha256(canon({ race_id: body.race_id, post_time: body.post_time, horses: rows }));
   return body;
 }
+

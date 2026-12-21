@@ -100,3 +100,4 @@ function writeHead(outDir, ledger) {
   // 次のジョブ（vh-head）へ渡す。渡すのは seq・hash・run_id だけで、形式は head.mjs 側でも検証する。
   if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `head_seq=${h.seq}\nhead_hash=${h.hash}\nhead_run=${h.run_id}\n`);
 }
+

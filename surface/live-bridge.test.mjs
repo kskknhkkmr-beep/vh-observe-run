@@ -59,3 +59,4 @@ test('L3 building live deps never fetches by itself and refuses without a fetch'
  assert.throws(()=>liveDeps({clock:simClock(0)}));
  let n=0;liveDeps({fetch:async()=>{n++;},clock:simClock(0)});assert.equal(n,0);
 });
+

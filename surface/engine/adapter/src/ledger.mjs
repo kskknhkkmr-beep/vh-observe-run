@@ -42,3 +42,4 @@ export class Ledger {
   }
   head() { return { seq: this.seq - 1, hash: this.prev }; }
 }
+

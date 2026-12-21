@@ -7,7 +7,7 @@
 //  - save failure / network / power loss: resume at the next slot, only if nothing was pushed
 //    since the last verified state. Otherwise halt.
 //  - broken or inconsistent records: never resume automatically. Halt.
-import {appendFileSync,existsSync,readFileSync,writeFileSync,mkdirSync,mkdtempSync,renameSync,realpathSync,readdirSync} from 'node:fs';
+import {appendFileSync,existsSync,readFileSync,writeFileSync,mkdirSync,mkdtempSync,renameSync,realpathSync,readdirSync,unlinkSync} from 'node:fs';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {jst} from './surface-start-gate.mjs';
@@ -15,6 +15,7 @@ import {localGit} from './local-transaction.mjs';
 import {runScheduledFixture,rehearseResume,reviewFixture} from './connection-candidate.mjs';
 import {hasGitHold} from './fixture-git-policy.mjs';
 import {buildSignal} from './signal.mjs';
+import {putNew,replace,read,once,acquireLock} from './durable-state.mjs';
 export {buildSignal,toWire,missingCheck,fileNotifier,KEYS} from './signal.mjs';
 
 const txt=b=>b.toString('utf8').trim();
@@ -96,8 +97,9 @@ export async function runAutoSlot({control,policy,now,segment,commit,packageSha,
  if(!policy.approvedDates?.includes(date))return {ok:false,stage:'not_race_day'};
  notify(buildSignal({event:'started',date,segment,reason_class:'none',consecutive_denied:st.consecutiveDenied}));
  const halt=(reason_class,http_status=null)=>{
-  writeFileSync(halted,JSON.stringify({date,segment,reason_class})+'\n',{flag:'wx'});
-  notify(buildSignal({event:'halted',date,segment,reason_class,http_status,consecutive_denied:st.consecutiveDenied}));
+  const signal=buildSignal({event:'halted',date,segment,reason_class,http_status,consecutive_denied:st.consecutiveDenied});
+  putNew(halted,JSON.stringify({date,segment,reason_class,signal})+'\n');
+  notify(signal);
   return {ok:false,stage:'halted',reason_class};
  };
  const setRoot=r=>{appendFileSync(join(control,'roots.log'),realpathSync(r)+'\n');save(join(control,'current.json'),{root:realpathSync(r)});};
@@ -152,10 +154,27 @@ export async function runAutoSlot({control,policy,now,segment,commit,packageSha,
 
 // Owner's decision to resume after a halt (performed for the owner). Keeps the old halt marker, sends 'resumed'.
 // A refusal (403/429/401) then resumes at the next race day. Broken records still halt again: they need a person.
-export function clearHalt({control,date,segment,notify}){
- const p=join(control,'halted.json');ok(existsSync(p),'not_halted');
- const n=readdirSync(control).filter(x=>x.startsWith('halted-')).length;
- renameSync(p,join(control,'halted-'+String(n+1).padStart(3,'0')+'.json'));
- save(join(control,'resume.json'),{...loadState(control),consecutiveDenied:0,lastDayOutcome:null,ownerResumed:true});
- notify(buildSignal({event:'resumed',date,segment,reason_class:'none',consecutive_denied:0}));
+export function clearHalt({control,date,segment,notify,marker='halted.json',reviewed=false}){
+ const release=acquireLock(join(control,'surface-slot-lock.sqlite'));
+ try{
+  ok(['halted.json','mirror-halted.json','version-halted.json'].includes(marker),'invalid_halt_marker');
+  // The mirror/version cases require the operator to verify the data/code before asking for clear.
+  // This boolean is only an offline interface for that decision, not authentication.
+  ok(marker==='halted.json'||reviewed===true,'owner_review_required');
+  const p=join(control,marker);ok(existsSync(p),'not_halted');
+  const h=read(p);
+  ok(date+'#'+segment>h.date+'#'+h.segment,'clear_requires_later_slot');
+  const signal=buildSignal({event:'resumed',date,segment,reason_class:'none',consecutive_denied:0});
+  const n=readdirSync(control).filter(x=>/^halted-\d+\.json$/.test(x)).length;
+  const archive=join(control,'halted-'+String(n+1).padStart(3,'0')+'.json');
+  const intent=join(control,'clear-pending.json');
+  ok(!['halted.json','mirror-halted.json','version-halted.json'].some(n=>n!==marker&&existsSync(join(control,n))),'other_halt_active');
+  once(intent,{signal,archive,marker,halt:h});
+  if(h.signal)notify(h.signal);
+  notify(signal);
+  if(marker==='halted.json')replace(join(control,'resume.json'),{...loadState(control),consecutiveDenied:0,lastDayOutcome:null,ownerResumed:true});
+  if(existsSync(archive))throw Error('archive_exists');
+  renameSync(p,archive);
+  renameSync(intent,archive+'.clear');
+ }finally{release();}
 }

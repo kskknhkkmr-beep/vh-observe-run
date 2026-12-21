@@ -26,3 +26,4 @@ test('changed private or public ref after refusal blocks recovery',async t=>{for
 test('tampered local refusal evidence blocks recovery',async t=>{const f=setup(t);await f.run({status:429});writeFileSync(join(f.root,'engine','runs','trial','2026-12-26','seg1','trial-202612261-1','ledger.jsonl'),'tamper');assert.equal(inspectRecovery(f.root).reason,'local_digest_mismatch');});
 test('partial public push unknown is not classified as a verified refusal',async t=>{const f=setup(t);await f.run({fault:'public-readback'});const p=inspectRecovery(f.root);assert.equal(p.reason,'manual_reconciliation_required');assert.equal(p.stage,'public-readback');});
 test('active marker blocks recovery even with verified refusal',async t=>{const f=setup(t);await f.run({status:403});writeFileSync(join(f.root,'state','active.json'),'{}');assert.equal(inspectRecovery(f.root).reason,'active_or_interrupted');});
+

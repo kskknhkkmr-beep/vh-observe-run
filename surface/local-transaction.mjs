@@ -127,3 +127,4 @@ export async function runFixture({root,date,segment,genesisApproved=false,status
  }catch(e){const result={ok:false,stage:'fixture_failed',reason:e.message};if(!existsSync(join(state,'hold.json')))record(join(state,'hold.json'),result);return result;}
  finally{unlinkActive(outer);}
 }
+

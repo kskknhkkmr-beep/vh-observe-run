@@ -93,3 +93,4 @@ test('public push conflict or private readback failure in successor does not unl
   assert.equal((await runFixture({root:r.successor,date:'2026-12-27',segment:2})).stage,'held_or_interrupted');
  }
 });
+

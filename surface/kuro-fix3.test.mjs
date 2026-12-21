@@ -21,3 +21,4 @@ test('K4 malformed pins are refused without writing',async t=>{for(const bad of 
  const f=setup(t);const a=f.head('private'),b=f.head('public');const r=await f.run({initialBases:bad});assert.equal(r.ok,false,JSON.stringify(bad));assert.equal(f.head('private'),a);assert.equal(f.head('public'),b);}});
 test('K5 later segment keeps the existing continuity check with the pin present',async t=>{const f=setup(t);const p=pins(f);assert.equal((await f.run({initialBases:p})).ok,true);
  assert.equal((await f.run({segment:2,genesisApproved:false,initialBases:p})).ok,true);});
+
