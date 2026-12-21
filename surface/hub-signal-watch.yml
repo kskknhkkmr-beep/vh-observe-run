@@ -2,7 +2,9 @@
 # Place as .github/workflows/vh-surface-watch.yml, with tools/vh-missing-check.mjs, a byte copy of signal.mjs
 # saved as tools/vh-signal.mjs, and vh/race-days.json (the race-day list).
 # On race days at about 09:45 and 13:15 JST, writes a 'missing' signal if Surface sent no 'started' for that slot.
-# GitHub schedules can be late or skipped; best effort only.
+# GitHub schedules can be late or skipped; best effort only. The date comes from the run time, so a run that is late past
+# midnight JST checks the wrong day: no 'missing' on such a day is NOT proof that Surface was fine (umi 13:15, residual risk).
+# vh/race-days.json must be a JSON array of 'YYYY-MM-DD' strings, matching the owner's race-day list.
 name: vh-surface-watch
 on:
   schedule:
@@ -20,7 +22,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1, same pin as hub-signal wf-fingerprint.yml (umi 13:15)
       - run: node tools/vh-missing-check.mjs
         env:
           # which schedule fired decides the slot, so a late run cannot look at the wrong slot
@@ -28,5 +30,7 @@ jobs:
       - run: |
           git config user.name vh-surface-watch
           git config user.email vh-surface-watch@users.noreply.github.com
+          # no signal/vh folder yet (before the first 'started', or a non-race day) is not an error (umi 13:15)
+          [ -d signal/vh ] || { echo 'no signal/vh, nothing to commit'; exit 0; }
           git add signal/vh
           git diff --cached --quiet || { git commit -m "vh: missing signal"; git push; }

@@ -5,6 +5,8 @@ import {readdirSync,readFileSync,writeFileSync,existsSync,mkdirSync} from 'node:
 import {join} from 'node:path';
 import {missingCheck,toWire} from './vh-signal.mjs';
 const dir='signal/vh',days=JSON.parse(readFileSync('vh/race-days.json','utf8'));
+// race-days.json must be an array of 'YYYY-MM-DD' strings (umi 13:15)
+if(!Array.isArray(days)||!days.every(d=>typeof d==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(d)))throw Error('vh/race-days.json must be an array of YYYY-MM-DD strings');
 // The slot comes from which schedule fired (VH_SEGMENT set by the workflow), not from the clock (umi rev3 point 2).
 const segment=Number(process.env.VH_SEGMENT);if(![1,2].includes(segment))throw Error('VH_SEGMENT must be 1 or 2');
 const j=new Date((process.env.VH_NOW?Number(process.env.VH_NOW):Date.now())+9*3600e3),date=j.toISOString().slice(0,10);
