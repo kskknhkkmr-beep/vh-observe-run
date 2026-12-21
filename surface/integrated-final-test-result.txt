@@ -1,0 +1,192 @@
+VH_RUN_START segment=1
+VH_RUN_END segment=1 races=1 versions=1 snapshots=4 empty=0 failed=0
+VH_RUN_START segment=2
+VH_RUN_END segment=2 races=1 versions=1 snapshots=4 empty=0 failed=0
+VH_RUN_START segment=1
+VH_ACCESS_DENIED status=403 exit=5
+VH_RUN_START segment=1
+VH_ACCESS_DENIED status=401 exit=5
+VH_RUN_START segment=1
+VH_ACCESS_DENIED status=401 exit=5
+VH_RUN_START segment=1
+VH_RUN_END segment=1 races=1 versions=1 snapshots=4 empty=0 failed=0
+VH_RUN_START segment=1
+VH_ACCESS_DENIED status=403 exit=5
+VH_RUN_START segment=1
+VH_RUN_END segment=1 races=1 versions=1 snapshots=4 empty=0 failed=0
+VH_RUN_START segment=1
+VH_ACCESS_DENIED status=429 exit=5
+VH_RUN_START segment=1
+VH_RUN_END segment=1 races=1 versions=1 snapshots=4 empty=0 failed=0
+VH_RUN_START segment=1
+VH_RUN_END segment=1 races=1 versions=1 snapshots=4 empty=0 failed=0
+VH_RUN_START segment=2
+VH_ACCESS_DENIED status=403 exit=5
+VH_RUN_START segment=1
+VH_RUN_END segment=1 races=1 versions=1 snapshots=4 empty=0 failed=0
+VH_RUN_START segment=1
+VH_ACCESS_DENIED status=403 exit=5
+VH_RUN_START segment=1
+VH_ACCESS_DENIED status=429 exit=5
+VH_RUN_START segment=1
+VH_ACCESS_DENIED status=403 exit=5
+VH_RUN_START segment=1
+VH_ACCESS_DENIED status=403 exit=5
+VH_RUN_START segment=1
+VH_RUN_END segment=1 races=1 versions=1 snapshots=4 empty=0 failed=0
+VH_RUN_START segment=1
+VH_ACCESS_DENIED status=403 exit=5
+VH_RUN_START segment=1
+VH_RUN_END segment=1 races=1 versions=1 snapshots=4 empty=0 failed=0
+✔ disabled, wrong code, off-calendar, early, cutoff all leave fixture untouched (180.49402ms)
+✔ scheduled admission connects real local transaction, next segment and no duplicates (689.79238ms)
+✔ scheduled refusal holds later slot, missing approval never creates successor (678.063877ms)
+✔ refused slot cannot be replayed or resumed outside approved time (458.668194ms)
+✔ isolated continuation retains refusal 401, publishes only normal head, original untouched (768.031641ms)
+✔ isolated continuation retains refusal 403, publishes only normal head, original untouched (1016.80594ms)
+✔ isolated continuation retains refusal 429, publishes only normal head, original untouched (1166.36313ms)
+✔ normal prior public head plus private refusal continues without publishing a refusal entry (1421.456737ms)
+✔ second refusal stays private, successor held, original remains held (901.064585ms)
+✔ changed private evidence after review prevents continuation (469.927692ms)
+✔ public push conflict or private readback failure in successor does not unlock original (1760.845097ms)
+✔ expanded allowlist and fixed SSH policies, no inherited secrets or config (1.161454ms)
+✔ reject unapproved SSH path or unsafe quote (0.450422ms)
+✔ failure exposes only side action category and exit; second call blocked (0.851626ms)
+✔ success keeps byte content and sends only fixed options (0.26718ms)
+✔ launcher throw fails closed and cannot be retried (1.103163ms)
+VH_RUN_START segment=1
+VH_ACCESS_DENIED status=403 exit=5
+VH_RUN_START segment=1
+VH_RUN_END segment=1 races=1 versions=1 snapshots=4 empty=0 failed=0
+VH_RUN_START segment=1
+VH_ACCESS_DENIED status=403 exit=5
+VH_RUN_START segment=1
+VH_ACCESS_DENIED status=403 exit=5
+VH_RUN_START segment=1
+VH_RUN_END segment=1 races=1 versions=1 snapshots=4 empty=0 failed=0
+VH_RUN_START segment=1
+VH_ACCESS_DENIED status=403 exit=5
+VH_RUN_START segment=1
+VH_RUN_END segment=1 races=1 versions=1 snapshots=4 empty=0 failed=0
+VH_RUN_START segment=1
+VH_ACCESS_DENIED status=403 exit=5
+✔ one local Git failure blocks writes across both repos and new runner instances; inspection remains read-only (155.526843ms)
+✔ signed fixture authority joins later-slot approval to verified private/public save; original held (1009.260093ms)
+✔ caller-selected signer and changed authority pin do not consume or resume (362.659993ms)
+✔ external simulated marker blocks replay after local journal and witness rollback (866.807059ms)
+✔ failed successor keeps owner approval spent, no follow-up (763.985215ms)
+✔ actual rejected local push persists hold across a new Node process and both repositories (271.931687ms)
+✔ disabled or expired fixture approval cannot consume owner marker (543.184101ms)
+VH_RUN_START segment=1
+VH_RUN_END segment=1 races=1 versions=1 snapshots=4 empty=0 failed=0
+VH_RUN_START segment=1
+VH_RUN_END segment=1 races=1 versions=1 snapshots=4 empty=0 failed=0
+VH_RUN_START segment=2
+VH_RUN_END segment=2 races=1 versions=1 snapshots=4 empty=0 failed=0
+VH_RUN_START segment=1
+VH_RUN_END segment=1 races=1 versions=1 snapshots=4 empty=0 failed=0
+VH_RUN_START segment=1
+VH_RUN_END segment=1 races=1 versions=1 snapshots=4 empty=0 failed=0
+VH_RUN_START segment=1
+VH_RUN_END segment=1 races=1 versions=1 snapshots=4 empty=0 failed=0
+VH_RUN_START segment=1
+VH_RUN_END segment=1 races=1 versions=1 snapshots=4 empty=0 failed=0
+VH_RUN_START segment=1
+VH_RUN_END segment=1 races=1 versions=1 snapshots=4 empty=0 failed=0
+VH_RUN_START segment=1
+VH_RUN_END segment=1 races=1 versions=1 snapshots=4 empty=0 failed=0
+VH_RUN_START segment=1
+VH_ACCESS_DENIED status=401 exit=5
+VH_RUN_START segment=1
+VH_ACCESS_DENIED status=403 exit=5
+VH_RUN_START segment=1
+VH_ACCESS_DENIED status=429 exit=5
+VH_RUN_START segment=1
+VH_RUN_END segment=1 races=1 versions=1 snapshots=4 empty=0 failed=0
+VH_RUN_START segment=1
+VH_RUN_END segment=1 races=1 versions=1 snapshots=4 empty=0 failed=0
+VH_RUN_START segment=1
+VH_ACCESS_DENIED status=401 exit=5
+VH_RUN_START segment=1
+VH_ACCESS_DENIED status=403 exit=5
+VH_RUN_START segment=1
+VH_ACCESS_DENIED status=429 exit=5
+VH_RUN_START segment=1
+VH_RUN_END segment=1 races=1 versions=1 snapshots=4 empty=0 failed=0
+VH_RUN_START segment=2
+VH_ACCESS_DENIED status=403 exit=5
+VH_RUN_START segment=1
+VH_ACCESS_DENIED status=403 exit=5
+VH_RUN_START segment=1
+VH_ACCESS_DENIED status=403 exit=5
+VH_RUN_START segment=1
+VH_ACCESS_DENIED status=429 exit=5
+VH_RUN_START segment=1
+VH_RUN_END segment=1 races=1 versions=1 snapshots=4 empty=0 failed=0
+VH_RUN_START segment=1
+VH_ACCESS_DENIED status=403 exit=5
+✔ one real local Git chain: private two-file commit verified before public one-file commit (421.530126ms)
+✔ next segment extends prior private and public chain (677.589516ms)
+✔ duplicate does not change either ref (369.503544ms)
+✔ private-push failure is held, no automatic follow-up (252.831028ms)
+✔ private-readback failure is held, no automatic follow-up (247.705536ms)
+✔ public-push failure is held, no automatic follow-up (323.839476ms)
+✔ public-readback failure is held, no automatic follow-up (350.890881ms)
+✔ real competing non-force public push fails with private preserved and no overwrite (375.191678ms)
+✔ fictional refusal 401 preserved privately, not published, stops later segment (435.997627ms)
+✔ fictional refusal 403 preserved privately, not published, stops later segment (517.847506ms)
+✔ fictional refusal 429 preserved privately, not published, stops later segment (399.192943ms)
+✔ unapproved genesis cannot write refs (226.382351ms)
+✔ stale outer lock stops before observation (102.139323ms)
+✔ local prior ledger tampering stops before next fixture observation (559.20472ms)
+✔ external ref change stops before next observation (573.172316ms)
+✔ unapproved initial genesis stops prior to generation (135.907974ms)
+✔ read-only recovery verifies private-only refusal 401 without unlocking (589.206226ms)
+✔ read-only recovery verifies private-only refusal 403 without unlocking (475.517149ms)
+✔ read-only recovery verifies private-only refusal 429 without unlocking (519.942499ms)
+✔ prior successful segment and later refusal verify two distinct anchors (934.727797ms)
+✔ changed private or public ref after refusal blocks recovery (988.667447ms)
+✔ tampered local refusal evidence blocks recovery (360.665372ms)
+✔ partial public push unknown is not classified as a verified refusal (341.800482ms)
+✔ active marker blocks recovery even with verified refusal (300.336624ms)
+VH_RUN_START segment=1
+VH_ACCESS_DENIED status=403 exit=5
+VH_RUN_START segment=1
+VH_RUN_END segment=1 races=1 versions=1 snapshots=4 empty=0 failed=0
+VH_RUN_START segment=1
+VH_ACCESS_DENIED status=403 exit=5
+VH_RUN_START segment=1
+VH_RUN_END segment=1 races=1 versions=1 snapshots=4 empty=0 failed=0
+VH_RUN_START segment=1
+VH_ACCESS_DENIED status=403 exit=5
+VH_RUN_START segment=1
+VH_ACCESS_DENIED status=403 exit=5
+VH_RUN_START segment=1
+VH_ACCESS_DENIED status=403 exit=5
+VH_RUN_START segment=1
+VH_RUN_END segment=1 races=1 versions=1 snapshots=4 empty=0 failed=0
+VH_RUN_START segment=1
+VH_ACCESS_DENIED status=403 exit=5
+VH_RUN_START segment=1
+VH_RUN_END segment=1 races=1 versions=1 snapshots=4 empty=0 failed=0
+VH_RUN_START segment=1
+VH_ACCESS_DENIED status=403 exit=5
+VH_RUN_START segment=1
+VH_ACCESS_DENIED status=403 exit=5
+✔ separate witness prevents replay after both local records are rolled back (938.989726ms)
+✔ another signed grant for the same review cannot replay after rollback (859.361616ms)
+✔ missing or replacement database blocks before local claim (399.262071ms)
+✔ corrupt database blocks without repair (346.457893ms)
+✔ failed successor keeps witness spent even when local records disappear (776.948956ms)
+✔ concurrent calls reserve once, one successor only (1262.758651ms)
+✔ invalid signature never reserves witness (546.575774ms)
+✔ busy witness never continues or retries (542.454258ms)
+✔ already spent reservation closes every SQLite connection it uses (10.687804ms)
+ℹ tests 56
+ℹ suites 0
+ℹ pass 56
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 10829.463134
