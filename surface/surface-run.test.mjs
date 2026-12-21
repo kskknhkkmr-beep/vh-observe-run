@@ -27,7 +27,7 @@ function setup(t){
   assert.equal(git(rem,['clone','-q','--bare',repo,join(rem,n+'.git')]).status,0);}
  initControl(control,root);
  const outbox=join(control,'outbox');
- const config={control,expectedCommit:C,raceDays:days,remotes:{private:join(rem,'private.git'),public:join(rem,'public.git')},outbox,sshKey:'C:/Users/x/.ssh/k'};
+ const config={control,expectedCommit:C,raceDays:days,remotes:{private:{url:join(rem,'private.git'),branch:'main'},public:{url:join(rem,'public.git'),branch:'vh-trial-head'}},outbox,sshKey:'C:/Users/x/.ssh/k'};
  const ref=p=>git(p,['rev-parse','refs/heads/main']).stdout.trim();
  const sig=()=>existsSync(outbox)?readdirSync(outbox).sort().map(n=>JSON.parse(readFileSync(join(outbox,n),'utf8')).event):[];
  return {root,control,rem,config,ref,sig,notify:fileNotifier(outbox)};
@@ -49,19 +49,22 @@ test('E3 outside the slot window (too early / too late): started only, acquisiti
 test('E4 normal slot: fetch through v0.4.3, save locally, then mirror both stores fast-forward to the remotes',async t=>{
  const f=setup(t);const {r,fetch}=await go(f);
  assert.equal(r.ok,true);assert.equal(r.built,1);assert.ok(fetch.calls.length>=3);assert.deepEqual(r.mirror,{ok:true});
- for(const n of ['private','public'])assert.equal(f.ref(join(f.config.remotes[n])),f.ref(join(f.root,n+'.git')));
+ assert.equal(git(f.config.remotes.private.url,['rev-parse','refs/heads/main']).stdout.trim(),f.ref(join(f.root,'private.git')));
+ assert.equal(git(f.config.remotes.public.url,['rev-parse','refs/heads/vh-trial-head']).stdout.trim(),f.ref(join(f.root,'public.git')));
 });
 test('E5 remote changed by someone else: no force push, local kept, stopped is signalled',async t=>{
  const f=setup(t);const w=mkdtempSync(join(tmpdir(),'vh-w-'));t.after(()=>rmSync(w,{recursive:true,force:true}));
- git(w,['clone','-q',f.config.remotes.private,'x']);writeFileSync(join(w,'x','other.txt'),'x');git(join(w,'x'),['add','other.txt']);
+ git(w,['clone','-q',f.config.remotes.private.url,'x']);writeFileSync(join(w,'x','other.txt'),'x');git(join(w,'x'),['add','other.txt']);
  git(join(w,'x'),['-c','user.name=t','-c','user.email=t@t','commit','-qm','other']);git(join(w,'x'),['push','-q','origin','HEAD:main']);
- const before=f.ref(f.config.remotes.private);const {r}=await go(f);
- assert.equal(r.ok,false);assert.equal(r.stage,'mirror_failed');assert.deepEqual(r.mirror,{ok:false,store:'private'});assert.equal(f.ref(f.config.remotes.private),before);
+ const before=f.ref(f.config.remotes.private.url);const {r}=await go(f);
+ assert.equal(r.ok,false);assert.equal(r.stage,'mirror_failed');assert.deepEqual(r.mirror,{ok:false,store:'private'});assert.equal(f.ref(f.config.remotes.private.url),before);
  assert.deepEqual(f.sig(),['started','stopped']);
 });
 test('E6 config is checked strictly',t=>{
  const d=mkdtempSync(join(tmpdir(),'vh-cfg-'));t.after(()=>rmSync(d,{recursive:true,force:true}));
- for(const bad of [{},{control:'x',expectedCommit:'abc',raceDays:[],remotes:{private:'a',public:'b'},outbox:'o'},{control:'x',expectedCommit:C,raceDays:['2026/12/26'],remotes:{private:'a',public:'b'},outbox:'o'}]){
+ const ok={control:'x',expectedCommit:C,raceDays:['2026-12-26'],remotes:{private:{url:'a',branch:'main'},public:{url:'b',branch:'vh-trial-head'}},outbox:'o',sshKey:'k'};
+ writeFileSync(join(d,'c.json'),JSON.stringify(ok));assert.equal(loadConfig(join(d,'c.json')).control,'x');
+ for(const bad of [{},{...ok,expectedCommit:'abc'},{...ok,raceDays:['2026/12/26']},{...ok,remotes:{private:'a',public:'b'}},{...ok,remotes:{...ok.remotes,public:{url:'b',branch:'main'}}},{...ok,remotes:{...ok.remotes,public:{url:'b',branch:'x y'}}}]){
   writeFileSync(join(d,'c.json'),JSON.stringify(bad));assert.throws(()=>loadConfig(join(d,'c.json')));}
 });
 
@@ -69,9 +72,9 @@ test('E7 a remote left behind catches up at the next race-day slot even when the
  const f=setup(t);
  const w=join(f.rem,'private.git');const {spawnSync:sp}=await import('node:child_process');
  // make the private remote unwritable for one slot by pointing it at a missing path
- const good=f.config.remotes.private;f.config.remotes.private=join(f.rem,'missing.git');
+ const good=f.config.remotes.private.url;f.config.remotes.private={url:join(f.rem,'missing.git'),branch:'main'};
  const a=await go(f);assert.equal(a.r.stage,'mirror_failed');
- f.config.remotes.private=good;
+ f.config.remotes.private={url:good,branch:'main'};
  const b=await go(f,{now:at(days[0],'09:31')});            // too late: nothing built, but mirror runs
  assert.equal(b.r.built,0);assert.deepEqual(b.r.mirror,{ok:true});
  assert.equal(f.ref(good),f.ref(join(f.cur?f.cur():JSON.parse(readFileSync(join(f.control,'current.json'),'utf8')).root,'private.git')));
