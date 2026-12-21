@@ -8,7 +8,7 @@
 - connect/：Surface → GitHub の接続試験の入口（surface-integrated-smoke.mjs。`--ssh-start-check-only` は通信なし）
 - 試験：`node --test *.test.mjs`（90件）、`cd connect && node --test *.test.mjs`（13件）。通信なし。
 
-## 置く前に必ず（オーナー判断 12/15・うみ 12/29 の条件）
+## 置く前に必ず（オーナー判断 12/21 12:15・うみ 12/21 12:29 の条件）
 - surface-config.json は、surface-config.example.json をもとにクロが作り、**うみが照合してから** Surface に置く。うみの確認が返る前に置いたり、タスクを ON にしたりしない。
 - 設定ファイルを置いてタスクを ON にした時点で、観測を始めてよい扱い（オーナー判断 12/21 12:15）。
 
