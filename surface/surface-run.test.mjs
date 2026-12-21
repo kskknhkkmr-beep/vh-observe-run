@@ -62,9 +62,9 @@ test('E5 remote changed by someone else: no force push, local kept, stopped is s
 });
 test('E6 config is checked strictly',t=>{
  const d=mkdtempSync(join(tmpdir(),'vh-cfg-'));t.after(()=>rmSync(d,{recursive:true,force:true}));
- const ok={control:'x',expectedCommit:C,raceDays:['2026-12-26'],remotes:{private:{url:'a',branch:'main'},public:{url:'b',branch:'vh-trial-head'}},outbox:'o',sshKey:'k'};
+ const ok={control:'x',expectedCommit:C,raceDays:['2026-12-26'],remotes:{private:{url:'a',branch:'main'},public:{url:'b',branch:'vh-trial-head'}},outbox:'o',sshKey:'k',series:'trial',counts_for_500R:false};
  writeFileSync(join(d,'c.json'),JSON.stringify(ok));assert.equal(loadConfig(join(d,'c.json')).control,'x');
- for(const bad of [{},{...ok,expectedCommit:'abc'},{...ok,raceDays:['2026/12/26']},{...ok,remotes:{private:'a',public:'b'}},{...ok,remotes:{...ok.remotes,public:{url:'b',branch:'main'}}},{...ok,remotes:{...ok.remotes,public:{url:'b',branch:'x y'}}}]){
+ for(const bad of [{},{...ok,expectedCommit:'abc'},{...ok,raceDays:['2026/12/26']},{...ok,remotes:{private:'a',public:'b'}},{...ok,remotes:{...ok.remotes,public:{url:'b',branch:'main'}}},{...ok,remotes:{...ok.remotes,public:{url:'b',branch:'x y'}}},{...ok,raceDays:[]},{...ok,raceDays:['2026-13-99']},{...ok,raceDays:['2026-02-30']},{...ok,series:undefined},{...ok,series:'main'},{...ok,counts_for_500R:true},{...ok,counts_for_500R:undefined},{...ok,counts_for_500R:'false'}]){
   writeFileSync(join(d,'c.json'),JSON.stringify(bad));assert.throws(()=>loadConfig(join(d,'c.json')));}
 });
 
