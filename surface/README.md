@@ -6,6 +6,7 @@
 - 順番：開催日の判定 → started → 版の照合（expectedCommit）→ 時刻・枠の判定 → 取得部品の組み立て → 取得・保存 → 両保存先を早送りのみで写す
 - 取得：engine/adapter は v0.4.3（ce88d28）とバイト一致（開催回1〜6、ブラウザの名札、間隔1秒以上、401 は即完全停止、403・429 は次の開催日に自動再開、2開催日連続で完全停止）
 - connect/：Surface → GitHub の接続試験の入口（surface-integrated-smoke.mjs。`--ssh-start-check-only` は通信なし）
+- 保存先：非公開は vh-observe-store の main、公開は vh-observe-run の専用ブランチ（例 vh-trial-head）。コードの main には書かない（設定で main は拒否）。
 - 試験：`node --test *.test.mjs`（90件）、`cd connect && node --test *.test.mjs`（13件）。通信なし。
 
 ## 置く前に必ず（オーナー判断 12/21 12:15・うみ 12/21 12:29 の条件）

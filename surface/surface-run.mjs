@@ -19,15 +19,17 @@ const HEX40=/^[0-9a-f]{40}$/;
 export function loadConfig(p){
  const c=JSON.parse(readFileSync(p,'utf8'));
  const ok=c&&typeof c.control==='string'&&HEX40.test(c.expectedCommit??'')&&Array.isArray(c.raceDays)&&c.raceDays.every(d=>/^\d{4}-\d{2}-\d{2}$/.test(d))
-  &&c.remotes&&typeof c.remotes.private==='string'&&typeof c.remotes.public==='string'&&typeof c.outbox==='string'&&typeof c.sshKey==='string';
+  &&c.remotes&&['private','public'].every(n=>c.remotes[n]&&typeof c.remotes[n].url==='string'&&/^[A-Za-z0-9._-]+$/.test(c.remotes[n].branch??''))
+  &&c.remotes.public.branch!=='main'&&typeof c.outbox==='string'&&typeof c.sshKey==='string';
+ // The public store is a dedicated branch (never the code branch 'main' of vh-observe-run).
  if(!ok)throw Error('bad_config');
  return c;
 }
 
-// Mirror the local stores to their remotes. Fast-forward only; never force.
+// Mirror the local stores to their remotes (each to its own branch). Fast-forward only; never force.
 export function mirror({root,remotes,git}){
  for(const n of ['private','public']){
-  const r=git(join(root,n+'.git'),['push','--porcelain',remotes[n],'refs/heads/main:refs/heads/main']);
+  const r=git(join(root,n+'.git'),['push','--porcelain',remotes[n].url,'refs/heads/main:refs/heads/'+remotes[n].branch]);
   if(r.status!==0)return {ok:false,store:n};
  }
  return {ok:true};
