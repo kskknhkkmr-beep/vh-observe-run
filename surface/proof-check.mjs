@@ -29,7 +29,9 @@ export function proofCheck({ledger,repo,receipts,run,trust}){
  const read=readHeads({repo,receipts,trust});if(!read.ok)return {ok:false,reason:read.reason,races:[]};
  const seals=read.heads.filter(h=>h.run_id===run&&ledger[h.seq]?.hash===h.hash&&ledger[h.seq].run_id===run);
  // ある行が「遅くともこの時刻にはあった」と言える受付時刻。手元の時刻と矛盾する物（記録より前の受付）は使わない
- const proofAt=r=>{const at=Math.min(...seals.filter(s=>s.seq>=r.seq).map(s=>s.at));return {at,sane:at+999>=T(r.recorded_at)};};
+ // 先端そのものを書いた時刻より前に受け付けられた事になっている先端は、間の行の証明にも使わない（未来の先端で、前の行を助けない）
+ const min=(r,xs)=>Math.min(...xs.filter(s=>s.seq>=r.seq).map(s=>s.at)),sound=seals.filter(s=>s.at+999>=T(ledger[s.seq].recorded_at));
+ const proofAt=r=>{const at=min(r,sound);return at===Infinity?{at:min(r,seals),sane:false}:{at,sane:at+999>=T(r.recorded_at)};};
  const races=new Map(),last=new Map();for(const r of ledger)if(r.run_id===run&&r.type==='schedule_version'){const p=last.get(r.body.race_id),own=T(r.body.post_time)-LEAD;if(r.body.version!==(p?.version??0)+1||!Number.isFinite(own))return {ok:false,reason:'schedule_conflict',races:[]};
   // 発走が遅くなる変更で締切を延ばすのは、変更そのものが、前の締切より前に受け付けられていた時だけ（手元の時刻は根拠にしない）
   const {at,sane}=proofAt(r);last.set(r.body.race_id,{...r.body,limit:p&&!(sane&&at+999<p.limit)?Math.min(own,p.limit):own});}
