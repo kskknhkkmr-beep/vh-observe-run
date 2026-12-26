@@ -25,7 +25,7 @@ function setup(t){
  }
  initControl(control,root);
  const outbox=join(control,'outbox'),notify=fileNotifier(outbox);
- const slot=(date,segment=1,o={})=>runAutoSlot({control,policy,now:at(date,segment===1?'09:20':'12:50'),segment,commit:PIN,packageSha:PACKAGE_SHA,notify,...o});
+ const slot=(date,segment=1,o={})=>runAutoSlot({control,policy,now:at(date,segment===1?'09:20':'11:50'),segment,commit:PIN,packageSha:PACKAGE_SHA,notify,...o});
  const signals=()=>existsSync(outbox)?readdirSync(outbox).sort().map(n=>JSON.parse(readFileSync(join(outbox,n),'utf8'))).filter(x=>x.event!=='started'):[];
  const all=()=>existsSync(outbox)?readdirSync(outbox).sort().map(n=>JSON.parse(readFileSync(join(outbox,n),'utf8'))):[];
  const cur=()=>JSON.parse(readFileSync(join(control,'current.json'),'utf8')).root;

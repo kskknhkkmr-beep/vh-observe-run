@@ -1,12 +1,12 @@
 // LOCAL OFFLINE DESIGN CANDIDATE. No network, process execution or credentials.
 // Start admission and append-only missing-record planning. It cannot start live observations.
 const SLOTS = {
-  1: {start:560, cutoff:570, end:780},
-  2: {start:770, cutoff:780, end:1020},
+  1: {start:560, cutoff:570, end:710},
+  2: {start:710, cutoff:720, end:1020},
 };
 export const PIN='9a08408c8549734e4d424cc872c611864e732779';
 export const PACKAGE_SHA='c42f50b28a50995f3068906fddca410b0c590952aa3c28586e3a2bd6270105db';
-// Proposed start cutoffs: 09:30 and 13:00 JST, not yet approved for real operation.
+// Proposed start cutoffs: 09:30 and 12:00 JST, not yet approved for real operation.
 export function jst(now){
   if(!Number.isFinite(now))throw Error('invalid clock');
   const d=new Date(now+9*3600e3);

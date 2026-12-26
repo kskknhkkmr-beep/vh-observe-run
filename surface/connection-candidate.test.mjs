@@ -43,7 +43,7 @@ test('disabled, wrong code, off-calendar, early, cutoff all leave fixture untouc
 test('scheduled admission connects real local transaction, next segment and no duplicates',async t=>{
  const f=setup(t);assert.equal((await f.run()).ok,true);const before=[f.ref('private'),f.ref('public')];
  assert.equal((await f.run()).reason,'duplicate');assert.deepEqual([f.ref('private'),f.ref('public')],before);
- assert.equal((await f.run({segment:2,now:at('2026-12-26','12:50'),policy:{...policy,genesisApproved:false}})).ok,true);
+ assert.equal((await f.run({segment:2,now:at('2026-12-26','11:50'),policy:{...policy,genesisApproved:false}})).ok,true);
 });
 test('scheduled refusal holds later slot, missing approval never creates successor',async t=>{
  const f=setup(t);assert.equal((await f.run({status:403})).stage,'refused_saved');const before=snapshot(f.root);
@@ -69,7 +69,7 @@ for(const status of [401,403,429])test('isolated continuation retains refusal '+
  assert.ok(l.some(x=>x.type==='access_denied'&&x.body.http_status===status));assert.equal(result.evaluation_eligible,false);
 });
 test('normal prior public head plus private refusal continues without publishing a refusal entry',async t=>{
- const f=setup(t);await f.run();await f.run({segment:2,now:at('2026-12-26','12:50'),status:403,policy:{...policy,genesisApproved:false}});
+ const f=setup(t);await f.run();await f.run({segment:2,now:at('2026-12-26','11:50'),status:403,policy:{...policy,genesisApproved:false}});
  const old=f.g(join(f.root,'public.git'),'show','refs/heads/main:heads-trial.jsonl');const before=snapshot(f.root);
  const r=await f.resume({approval:approval(f)});assert.equal(r.ok,true,JSON.stringify(r));assert.equal(snapshot(f.root),before);
  const g=localGit(r.successor),pub=g(join(r.successor,'public.git'),'show','refs/heads/main:heads-trial.jsonl');

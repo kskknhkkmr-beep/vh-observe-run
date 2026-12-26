@@ -14,8 +14,9 @@ import {runAutoSlot,buildSignal} from './auto-resume.mjs';
 import {liveDeps} from './live-bridge.mjs';
 import {putNew,replace,read,acquireLock} from './durable-state.mjs';
 
-// Same start cutoffs as surface-start-gate (09:20–09:30, 12:50–13:00 JST).
-const SLOT={1:{start:560,cutoff:570},2:{start:770,cutoff:780}};
+// Same start cutoffs as surface-start-gate (09:20–09:30, 11:50–12:00 JST).
+// 昼の始まりは、昼休みの切れ目（午前の最後の取得 11:45 まで、午後の最初の準備 11:58 から）に合わせる
+const SLOT={1:{start:560,cutoff:570},2:{start:710,cutoff:720}};
 const HEX40=/^[0-9a-f]{40}$/;
 const realDay=d=>typeof d==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(d)&&new Date(d+'T00:00:00Z').toISOString().slice(0,10)===d;
 
@@ -24,7 +25,9 @@ export function loadConfig(p){
  const ok=c&&typeof c.control==='string'&&HEX40.test(c.expectedCommit??'')&&Array.isArray(c.raceDays)&&c.raceDays.length>0&&c.raceDays.every(realDay)&&new Set(c.raceDays).size===c.raceDays.length
   &&validateRemoteConfig(c.remotes)&&typeof c.outbox==='string'&&!Object.hasOwn(c,'sshKey')
   // Trial label (owner 12/21 13:26: the 12/26-28 records are a trial and do not count toward 500R).
-  &&c.series==='trial'&&c.counts_for_500R===false;
+  &&c.series==='trial'&&c.counts_for_500R===false
+  // 書かなければ今までどおり1レース。書けば、その回（例 2026-12-27-2 ＝12/27の昼）から後は全レース
+  &&(c.all_races_from===undefined||(typeof c.all_races_from==='string'&&/-[12]$/.test(c.all_races_from)&&realDay(c.all_races_from.slice(0,-2))));
  // The public store is a dedicated branch (never the code branch 'main' of vh-observe-run).
  if(!ok)throw Error('bad_config');
  return c;
@@ -94,7 +97,7 @@ export async function runSlot({config,segment,now=Date.now(),installedCommit,fet
   const actual=jst(clock.now());if(actual.date!==date||actual.minute<s.start||actual.minute>=s.cutoff)return {ok:false,stage:'missed_start_after_preparation',built};
   // Persist exact pre-observation basis before generating any local data.
   p={date,segment,base,target:null,verified:{}};putNew(pending,JSON.stringify(p)+'\n');
-  const observe=()=>{const actual=jst(clock.now());if(actual.date!==date||actual.minute<s.start||actual.minute>=s.cutoff)throw Error('missed_start_after_preparation');built++;return liveDeps({fetch,clock});};
+  const observe=()=>{const actual=jst(clock.now());if(actual.date!==date||actual.minute<s.start||actual.minute>=s.cutoff)throw Error('missed_start_after_preparation');built++;return {...liveDeps({fetch,clock}),...(config.all_races_from!==undefined&&date+'-'+segment>=config.all_races_from?{maxRaces:Infinity}:{})};};
   const policy={mode:'offline-only',enabled:true,approvedDates:config.raceDays,genesisApproved:true,...policyBase,...(config.initialBases?{initialBases:config.initialBases}:{})};
   const seenNotify=event=>{if(event.event!=='started')notify(event);};
   const r=await runAutoSlot({control,policy,now,segment,commit:PIN,packageSha:PACKAGE_SHA,notify:seenNotify,observe});

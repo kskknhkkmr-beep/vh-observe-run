@@ -6,7 +6,7 @@ import {validateHead} from './adapter/src/headfmt.mjs';
 import {existsSync,mkdirSync,writeFileSync,readFileSync,copyFileSync,rmSync} from 'node:fs';
 import {join} from 'node:path';
 const ZERO='0'.repeat(64);
-const SLOT={1:{start:560,end:780},2:{start:770,end:1020}};
+const SLOT={1:{start:560,end:710},2:{start:710,end:1020}};
 const CONFIG={segments:[{id:1,window_start_from:'09:30',window_start_until:'13:00'},{id:2,window_start_from:'13:00',window_start_until:'17:00'}],window_start_sec_before_post:360,poll_offsets_sec:[360,345,330,315],schedule_recheck_lead_sec:480};
 function identify(date,segment,mode){
  if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||![1,2].includes(segment)||!['trial','observation'].includes(mode))throw Error('invalid input');
@@ -58,7 +58,7 @@ export async function offlineRun(root,{date,segment,mode,minute,enabled=true,gen
   const clock=deps?.clock??{now:()=>now,sleepUntil:async(t)=>{now=Math.max(now,t);}};
   // No liveTransport, no config with endpoints, no environment event impersonation.
   if(process.env.GITHUB_OUTPUT)throw Error('outside offline environment');
-  const code=await runSegment({config:deps?.config??CONFIG,segmentId:segment,date,transport:deps?.transport??fakeTransport(date,segment,status,events),clock,outDir:out,runId:id.run,externalHead:anchor,maxRaces:mode==='trial'?1:Infinity});
+  const code=await runSegment({config:deps?.config??CONFIG,segmentId:segment,date,transport:deps?.transport??fakeTransport(date,segment,status,events),clock,outDir:out,runId:id.run,externalHead:anchor,maxRaces:deps?.maxRaces??(mode==='trial'?1:Infinity)});
   if(code!==0 && code!==5) return hold('observe_failed');
   const ledger=join(out,'ledger.jsonl'), headp=join(out,'head.json');
   if(!existsSync(ledger)||!existsSync(headp))return hold('no_record');

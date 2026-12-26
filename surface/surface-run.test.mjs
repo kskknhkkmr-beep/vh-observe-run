@@ -43,7 +43,7 @@ test('E1 not a race day: no signal, no fetch, nothing built',async t=>{
 test('E2 installed commit differs from the merged commit: started then halted, nothing fetched',async t=>{
  const f=setup(t);const {r,fetch}=await go(f,{installedCommit:'b'.repeat(40)});
  assert.equal(r.stage,'version_mismatch');assert.equal(fetch.calls.length,0);assert.deepEqual(f.sig(),['started','halted']);
- const again=await go(f,{installedCommit:'b'.repeat(40),segment:2,now:at(days[0],'12:50')});assert.equal(again.r.stage,'version_mismatch');assert.deepEqual(f.sig(),['started','halted']); // once only
+ const again=await go(f,{installedCommit:'b'.repeat(40),segment:2,now:at(days[0],'11:50')});assert.equal(again.r.stage,'version_mismatch');assert.deepEqual(f.sig(),['started','halted']); // once only
 });
 test('E3 outside the slot window (too early / too late): started only, acquisition parts never built',async t=>{
  for(const time of ['09:10','09:31']){const f=setup(t);const {r,fetch}=await go(f,{now:at(days[0],time)});
@@ -78,7 +78,7 @@ test('E7 a remote left behind catches up at the next race-day slot even when the
  const good=f.config.remotes.private.url;f.config.remotes.private={url:join(f.rem,'missing.git'),branch:'main'};
  const a=await go(f);assert.equal(a.r.stage,'mirror_preflight_failed');assert.equal(a.r.built,0);
  f.config.remotes.private={url:good,branch:'main'};
- const b=await go(f,{now:at(days[0],'12:50'),segment:2,clock:sim(at(days[0],'12:50'))});
+ const b=await go(f,{now:at(days[0],'11:50'),segment:2,clock:sim(at(days[0],'11:50'))});
  assert.equal(b.r.built,1);assert.deepEqual(b.r.mirror,{ok:true});
  assert.equal(f.ref(good),f.ref(join(f.cur?f.cur():JSON.parse(readFileSync(join(f.control,'current.json'),'utf8')).root,'private.git')));
 });
@@ -93,7 +93,7 @@ test('E9 explicit remote readback mismatch makes a durable halt, later slot buil
  const f=setup(t);let called=0;
  const fault=(side,cwd,args)=>{if(side==='private'&&args[0]==='ls-remote'){called++;if(called===2)return 'b'.repeat(40)+'\trefs/heads/main';}return scopedGit(side,cwd,args);};
  const a=await go(f,{git:fault});assert.equal(a.r.mirror.inconsistent,true);assert.equal(called,2);assert.ok(existsSync(join(f.control,'mirror-halted.json')));assert.deepEqual(f.sig(),['started','halted']);
- const b=await go(f,{segment:2,now:at(days[0],'12:50'),git:()=>{throw Error('no mirror allowed');}});assert.equal(b.r.stage,'mirror_halted');assert.equal(b.fetch.calls.length,0);
+ const b=await go(f,{segment:2,now:at(days[0],'11:50'),git:()=>{throw Error('no mirror allowed');}});assert.equal(b.r.stage,'mirror_halted');assert.equal(b.fetch.calls.length,0);
 });
 test('E10 delayed notification preparation must not start acquisition beyond cutoff',async t=>{
  const f=setup(t);const a=await go(f,{clock:sim(at(days[0],'09:31'))});assert.equal(a.fetch.calls.length,0);assert.equal(a.r.built,0);
@@ -107,14 +107,14 @@ test('E11 partial remote push is recovered before the next observation; same slo
  const dup=await go(f,{git:()=>{throw Error('no git');}});assert.equal(dup.r.built,0);assert.equal(dup.fetch.calls.length,0);
  fail=false;
  const order=[];const fetch=site();const logFetch=async u=>{order.push('fetch');return fetch(u);};
- const b=await go(f,{segment:2,now:at(days[0],'12:50'),clock:sim(at(days[0],'12:50')),fetch:logFetch,git:(side,dir,args)=>{order.push(side+':'+args[0]);return fault(side,dir,args);}});
+ const b=await go(f,{segment:2,now:at(days[0],'11:50'),clock:sim(at(days[0],'11:50')),fetch:logFetch,git:(side,dir,args)=>{order.push(side+':'+args[0]);return fault(side,dir,args);}});
  assert.equal(b.r.ok,true);assert.ok(order.indexOf('public:push')>=0);assert.ok(order.indexOf('fetch')>order.indexOf('public:push'));assert.equal(existsSync(join(f.control,'mirror-pending.json')),false);
 });
 test('E12 halted marker written before notification is replayed; no observation',async t=>{
  const f=setup(t);const signal={v:1,project:'value-horse',series:'trial',event:'halted',date:days[0],segment:1,reason_class:'inconsistent',http_status:null,consecutive_denied:0};
  writeFileSync(join(f.control,'mirror-halted.json'),JSON.stringify({date:days[0],segment:1,signal}));
- const a=await go(f,{segment:2,now:at(days[0],'12:50'),git:()=>{throw Error('no git');}});assert.equal(a.r.stage,'mirror_halted');assert.equal(a.fetch.calls.length,0);assert.deepEqual(f.sig(),['halted']);
- const b=await go(f,{segment:2,now:at(days[0],'12:50')});assert.equal(b.r.stage,'mirror_halted');assert.deepEqual(f.sig(),['halted']);
+ const a=await go(f,{segment:2,now:at(days[0],'11:50'),git:()=>{throw Error('no git');}});assert.equal(a.r.stage,'mirror_halted');assert.equal(a.fetch.calls.length,0);assert.deepEqual(f.sig(),['halted']);
+ const b=await go(f,{segment:2,now:at(days[0],'11:50')});assert.equal(b.r.stage,'mirror_halted');assert.deepEqual(f.sig(),['halted']);
 });
 
 test('E13 concurrent slot lock blocks acquisition; released lock permits next slot',async t=>{
@@ -129,7 +129,7 @@ test('E14 owner clear interrupted before notification remains blocked and explic
  writeFileSync(join(f.control,'mirror-halted.json'),JSON.stringify({date:days[0],segment:1,signal}));
  assert.throws(()=>clearHalt({control:f.control,date:days[0],segment:2,marker:'mirror-halted.json',notify:f.notify}));
  assert.throws(()=>clearHalt({control:f.control,date:days[0],segment:2,marker:'mirror-halted.json',reviewed:true,notify:()=>{throw Error('offline failure');}}));
- const a=await go(f,{segment:2,now:at(days[0],'12:50')});assert.equal(a.r.stage,'clear_interrupted');assert.equal(a.fetch.calls.length,0);
+ const a=await go(f,{segment:2,now:at(days[0],'11:50')});assert.equal(a.r.stage,'clear_interrupted');assert.equal(a.fetch.calls.length,0);
  clearHalt({control:f.control,date:days[0],segment:2,marker:'mirror-halted.json',reviewed:true,notify:f.notify});
- const b=await go(f,{segment:2,now:at(days[0],'12:50'),clock:sim(at(days[0],'12:50'))});assert.equal(b.r.ok,true);assert.deepEqual(f.sig(),['halted','resumed','started']);
+ const b=await go(f,{segment:2,now:at(days[0],'11:50'),clock:sim(at(days[0],'11:50'))});assert.equal(b.r.ok,true);assert.deepEqual(f.sig(),['halted','resumed','started']);
 });
