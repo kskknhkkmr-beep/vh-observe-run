@@ -110,12 +110,12 @@ test('置き場所が、鍵・設定・知らせの箱・プログラムの場�
 test('発走前の証拠：GitHubの受付時刻（模擬）で照合する。送ってから5秒なら全レースの最後の1回まで証明、20秒なら最後の1回だけ間に合わない',async()=>{
  const d='2026-12-27',run='trial-202612272-1',extra={'202609050199':'14:15','202607050199':'14:15','202606050198':'14:16'},hs=[],w=world([d],{all_races_from:d+'-2'}),b=await w.run(d,2,{extra,live:(h,n)=>hs.push({h:{seq:h.seq,hash:h.hash,run_id:h.run_id},n})});
  assert.equal(b.count.complete,17);const ledger=b.ledger.trim().split('\n').map(l=>JSON.parse(l)),sha=i=>i.toString(16).padStart(40,'0'),heads=hs.map((x,i)=>({commit:sha(i),...x.h}));
- const runs=(ms,o={})=>hs.map((x,i)=>({head_sha:sha(i),created_at:new Date(x.n+ms).toISOString(),event:'push',head_branch:'vh-live-head',...o})),chk=(r,h=heads,l=ledger,q=run)=>proofCheck({ledger:l,heads:h,runs:r,run:q});
+ const runs=(ms,o={})=>hs.map((x,i)=>({after:sha(i),timestamp:new Date(x.n+ms).toISOString(),activity_type:'push',ref:'refs/heads/vh-live-head',...o})),chk=(r,h=heads,l=ledger,q=run)=>proofCheck({ledger:l,heads:h,receipts:r,run:q});
  const a=chk(runs(5000));assert.ok(a.ok&&a.races.length===17&&a.races.every(x=>x.latest_proven&&x.proven===4),JSON.stringify(a.races.filter(x=>!x.latest_proven)));
  const c=chk(runs(20000));assert.ok(c.races.every(x=>!x.latest_proven&&x.reason==='late_receipt'&&x.proven>=2));
  assert.ok(chk(runs(3600e3)).races.every(x=>x.proven===0));                                       // 終わってからの一括では証明にならない
  assert.ok(chk([]).races.every(x=>x.reason==='no_receipt'));                                        // 受付の記録が無い
- assert.ok(chk(runs(5000,{head_branch:'main'})).races.every(x=>x.proven===0));                     // 別の枝
+ assert.ok(chk(runs(5000,{ref:'refs/heads/main'})).races.every(x=>x.proven===0));                     // 別の枝
  assert.ok(chk(runs(5000),heads.map(h=>({...h,run_id:'trial-202612271-1'}))).races.every(x=>x.proven===0));   // 別の回
  assert.ok(chk(runs(5000),heads.map(h=>({...h,hash:'0'.repeat(64)}))).races.every(x=>x.proven===0));         // 中身が違う
  assert.ok(chk(runs(-60000)).races.some(x=>x.reason==='clock_mismatch'));                           // 取る前に受け付けたことになる矛盾
