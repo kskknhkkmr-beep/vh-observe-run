@@ -10,6 +10,7 @@ import {spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {pathToFileURL,fileURLToPath} from 'node:url';
 import {validateRemoteConfig,sideRunners,mirror,signalPublisher,createDelivery,heads,remoteHeads,assertRemoteHead,keyPath} from './remote-wire.mjs';
+import {startLive} from './live-head.mjs';
 export {mirror} from './remote-wire.mjs';
 import {jst,PIN,PACKAGE_SHA} from './surface-start-gate.mjs';
 import {runAutoSlot,buildSignal} from './auto-resume.mjs';
@@ -33,6 +34,8 @@ export function loadConfig(p){
   &&c.series==='trial'&&c.counts_for_500R===false
   // 書かなければ今までどおり1レース。書けば、その回（例 2026-12-27-2 ＝12/27の昼）から後は全レース
   // 記録の置き場所。書かなければ今までどおり一時フォルダ
+  // 発走前の証拠を送る。書かなければ送らない
+  &&(c.live_head===undefined||typeof c.live_head==='boolean')
   &&(c.store_dir===undefined||keyPath(c.store_dir))
   &&(c.all_races_from===undefined||(typeof c.all_races_from==='string'&&/-[12]$/.test(c.all_races_from)&&realDay(c.all_races_from.slice(0,-2))));
  // The public store is a dedicated branch (never the code branch 'main' of vh-observe-run).
@@ -52,7 +55,7 @@ export function validateInstallConfig(c){
   if(!keyPath(c.store_dir)||others.some(o=>o===s||o.startsWith(s+'/')||s.startsWith(o+'/')))throw Error('unverified_install_config');
  }
 }
-export async function runSlot({config,segment,now=Date.now(),installedCommit,fetch,notify,git,clock,policyBase={}}){
+export async function runSlot({config,segment,now=Date.now(),installedCommit,fetch,notify,git,clock,policyBase={},live=null}){
  const t=jst(now),date=t.date,s=SLOT[segment],control=config.control;
  if(!config.raceDays.includes(date))return {ok:false,stage:'not_race_day'};
  if(!s)return {ok:false,stage:'bad_segment'};
@@ -148,7 +151,7 @@ export async function runSlot({config,segment,now=Date.now(),installedCommit,fet
   const actual=jst(clock.now());if(actual.date!==date||late(actual.minute))return {ok:false,stage:'missed_start_after_preparation',built};
   // Persist exact pre-observation basis before generating any local data.
   p={date,segment,base,target:null,verified:{}};putNew(pending,JSON.stringify(p)+'\n');
-  const observe=()=>{const actual=jst(clock.now());if(actual.date!==date||late(actual.minute))throw Error('missed_start_after_preparation');if(all)putNew(join(control,name+'.reach-'+(reached+1)),'1\n');built++;return {...liveDeps({fetch,clock,full:all,...(all?{onSend,onDenied}:{})}),...(all?{maxRaces:Infinity,partial}:{})};};
+  const observe=()=>{const actual=jst(clock.now());if(actual.date!==date||late(actual.minute))throw Error('missed_start_after_preparation');if(all)putNew(join(control,name+'.reach-'+(reached+1)),'1\n');built++;return {...liveDeps({fetch,clock,full:all,...(all?{onSend,onDenied}:{})}),...(all?{maxRaces:Infinity,partial,...(live?{onHead:h=>live.push(h)}:{})}:{})};};
   const count=join(control,name+'.requests'),onSend=()=>{if((existsSync(count)?statSync(count).size:0)>=MAX_REQUESTS)throw Error('request_limit');appendFileSync(count,'.');},onDenied=status=>{if(!existsSync(mark))putNew(mark,JSON.stringify({status})+'\n');};
   const partial=all&&tries?leftover(control,date,segment):null;
   const policy={mode:'offline-only',enabled:true,approvedDates:config.raceDays,genesisApproved:true,...(all?{startUntil}:{}),...policyBase,...(config.initialBases?{initialBases:config.initialBases}:{})};
@@ -250,8 +253,9 @@ if(isMain){
  const eligible=config.raceDays.includes(date)&&[1,2].includes(seg);
  const delivery=eligible?createDelivery({outbox:config.outbox,slot:date+'-'+seg,publish:signalPublisher({remote:config.remotes.signal,git})}):null;
  const clock={now:()=>Date.now(),sleepUntil:t=>new Promise(r=>setTimeout(r,Math.max(0,t-Date.now())))};
- runSlot({config,segment:seg,now,installedCommit:head.stdout.trim(),fetch:globalThis.fetch,notify:delivery?.notify??(()=>{}),git,clock})
-  .then(r=>{if(delivery&&!delivery.flush()){process.stdout.write('VH_SIGNAL_PENDING\n');process.exitCode=1;}process.stdout.write('VH_SLOT '+(r.ok?'ok':r.stage??'stopped')+' series=trial counts_for_500R=false\n');if(!r.ok&&!['not_race_day'].includes(r.stage))process.exitCode=1;})
+ const live=eligible&&config.live_head===true&&config.all_races_from!==undefined&&date+'-'+seg>=config.all_races_from?startLive({url:config.remotes.public.url,env:envs.public,log:join(config.control,'live-head.log')}):null;
+ runSlot({live,config,segment:seg,now,installedCommit:head.stdout.trim(),fetch:globalThis.fetch,notify:delivery?.notify??(()=>{}),git,clock})
+  .then(async r=>{if(live)await live.close();if(delivery&&!delivery.flush()){process.stdout.write('VH_SIGNAL_PENDING\n');process.exitCode=1;}process.stdout.write('VH_SLOT '+(r.ok?'ok':r.stage??'stopped')+' series=trial counts_for_500R=false\n');if(!r.ok&&!['not_race_day'].includes(r.stage))process.exitCode=1;})
   .catch(()=>{process.stdout.write('VH_SLOT error\n');process.exitCode=1;});
 }
 
