@@ -1,6 +1,6 @@
 // 発走前の証拠を送る係の試験（手元の git だけ。通信なし）
 import test from 'node:test';import assert from 'node:assert/strict';import {spawnSync,spawn} from 'node:child_process';
-import {unlinkSync,utimesSync,mkdtempSync,writeFileSync,readFileSync,existsSync,readdirSync} from 'node:fs';import {join} from 'node:path';import {tmpdir} from 'node:os';
+import {mkdirSync,unlinkSync,utimesSync,mkdtempSync,writeFileSync,readFileSync,existsSync,readdirSync} from 'node:fs';import {join} from 'node:path';import {tmpdir} from 'node:os';
 import {startLive,exact,quiet,LIVE_BRANCH} from './live-head.mjs';
 const E={...process.env,GIT_AUTHOR_NAME:'t',GIT_AUTHOR_EMAIL:'t@t',GIT_COMMITTER_NAME:'t',GIT_COMMITTER_EMAIL:'t@t'},g=(cwd,...a)=>{const r=spawnSync('git',a,{cwd,encoding:'utf8',env:E});if(r.status!==0)throw Error(r.stderr);return r.stdout;};
 const nap=ms=>new Promise(f=>setTimeout(f,ms)),H=n=>({seq:n,hash:n.toString(16).padStart(64,'0'),run_id:'trial-202612272-1'});
@@ -63,6 +63,11 @@ test('終わりの印が無い時：回や日付が変わっても送らない�
  assert.equal(await go(J({state:'idle',child:me})),0);                              // 送る係がまだいる
  assert.equal(await go('{"sta'),0);assert.equal(await go(null),0);                  // 印が壊れている・無い
  assert.equal(await go(J({state:'git',child:999999,git:999998})),1);assert.equal(await go(J({state:'idle',child:999999})),1);assert.equal(await go(J({state:'ended',child:me})),1);
- assert.equal(await go(J({state:'starting',child:999999}),true),1);                // 印より後に、パソコンが起動し直された
+ assert.equal(await go(J({state:'starting',child:999999}),true),0);assert.equal(await go(J({state:'git',child:999999,git:999998}),true),1);   // 時計がどうずれていても、答えは変わらない
+ assert.equal(await go(J({state:'forking',token:'x'})),0);                           // 送る係を作った直後に親が落ちた
 });
 test('終わりの印を書けない時は、次の回が送らない',async()=>{const r=remote(),l=startLive({url:r.b,log:r.log});l.push(H(1));await nap(900);writeFileSync(r.log+'.state','x');const w=join(r.b,'hooks','pre-receive');assert.equal(quiet(r.log+'.state'),false);const k=startLive({url:r.b,log:r.log});k.push({...H(1),run_id:'trial-202612281-1'});await k.close();assert.deepEqual(r.lines(),[H(1)]);await l.close();assert.equal(quiet(r.log+'.state'),true);});
+test('前の回が ended で終わっていても、送る係を作る前に forking の印を書く。直後に親が落ちたら、次の回は送らない',async()=>{const r=remote(),l=startLive({url:r.b,log:r.log});l.push(H(1));assert.equal(JSON.parse(readFileSync(r.log+'.state','utf8')).state,'forking');assert.equal(quiet(r.log+'.state'),false);await l.close();assert.equal(quiet(r.log+'.state'),true);assert.deepEqual(r.lines(),[H(1)]);
+ // 印を書けない時は、送る係を作らない
+ const q=remote();unlinkSync(q.log+'.state');mkdirSync(q.log+'.state');const m=startLive({url:q.b,log:q.log});m.push(H(1));await m.close();assert.deepEqual(q.lines(),[]);});
+test('自分のための印でなければ、遅れて動き出した送る係は何もせずに終わる',()=>{const r=remote(),t=JSON.stringify({state:'ended',child:999999,token:'new'});writeFileSync(r.log+'.state',t);const p=spawnSync(process.execPath,['-e',`const c=require('child_process').fork(${JSON.stringify(new URL('./live-head.mjs',import.meta.url).pathname)},[JSON.stringify({url:${JSON.stringify(r.b)},gitMs:1000,state:${JSON.stringify(r.log+'.state')},token:'old'})],{execArgv:[]});c.on('exit',x=>process.exit(x===1?0:9));`],{timeout:8000});assert.equal(p.status,0);assert.equal(readFileSync(r.log+'.state','utf8'),t);});

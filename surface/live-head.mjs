@@ -3,19 +3,19 @@
 // オッズ・レース名・時刻は送らない。送るのは別のプロセスで、取得は待たない。
 // サーバーの一時的な不調だと明記して断られた時だけ：その先端は二度と送らず、次の新しい先端を、最後に受け付けられた所の続きに作る。それ以外の断りは、その回はもう送らない（取得は続ける）。
 // 結果が分からない時（時間切れ・途中で本体が落ちた）：届いたと確かめられるまで、何も送らない。新しい先端が来るたびに、読むだけで確かめ直す。
-import {fork,spawn,spawnSync} from 'node:child_process';import {fileURLToPath} from 'node:url';
-import {existsSync,readFileSync,appendFileSync,rmSync,mkdtempSync,openSync,writeSync,fsyncSync,closeSync} from 'node:fs';import {statSync} from 'node:fs';import {join} from 'node:path';import {tmpdir,uptime} from 'node:os';
+import {fork,spawn,spawnSync} from 'node:child_process';import {randomUUID} from 'node:crypto';import {fileURLToPath} from 'node:url';
+import {existsSync,readFileSync,appendFileSync,rmSync,mkdtempSync,openSync,writeSync,fsyncSync,closeSync} from 'node:fs';import {join} from 'node:path';import {tmpdir} from 'node:os';
 export const LIVE_BRANCH='vh-live-head',FILE='heads-live.jsonl',GIT_MS=20000;
 export const exact=h=>!!h&&typeof h==='object'&&Object.keys(h).sort().join()==='hash,run_id,seq'&&Number.isSafeInteger(h.seq)&&h.seq>=0&&typeof h.hash==='string'&&/^[0-9a-f]{64}$/.test(h.hash)&&typeof h.run_id==='string'&&/^(trial-)?\d{9}-1$/.test(h.run_id);
 // 親は1つずつ送る係に渡し、結果を受け取ってから次を渡す（待っている間に増えた分は、一番新しい1つだけ残す）。だから記録は必ず「try→その結果」の順に並ぶ
 const KEEP=new Set(['unknown','unknown_stopped']),SENT=new Set(['sent','sent_confirmed_late']),ENDS=/^(sent|sent_confirmed_late|rejected|failed|already|unknown|held_unknown|(unknown|prepare|refused)_stopped)$/,NOTES=new Set(['sender_gone','unknown_at_close','sender_killed','refused_shape']);
 const win32=process.platform==='win32',killTree=pid=>{if(!pid)return;try{if(win32)spawnSync('taskkill',['/pid',String(pid),'/T','/F'],{windowsHide:true,timeout:4000});else process.kill(-pid,'SIGKILL');}catch{}};
-// 送る係と git が動いているかの印（log+'.state'）。送る係が、git を始める直前に starting、始めたら git と番号、終わったら idle、全部片付けたら ended と、必ず事を起こす前に自分で書く。
-// 後から書く「終われなかった」の記録には頼らない。印が ended でない・読めない間は、番号の組が消えたと確かめられるか、パソコンが起動し直されるまで、日付や回が変わっても送らない
-const putState=(file,o)=>{const f=openSync(file,'w');try{writeSync(f,JSON.stringify(o)+'\n');fsyncSync(f);}finally{closeSync(f);}};
+// 送る係と git が動いているかの印（log+'.state'）。親が送る係を作る前に forking、その後は送る係が、git を始める直前に starting、始めたら git と番号、終わったら idle、全部片付けたら ended と、必ず事を起こす前に自分で書く。
+// 後から書く「終われなかった」の記録には頼らない。印が ended でない・読めない間は、番号の組が消えたと確かめられるまで、日付や回が変わっても送らない。時計は根拠にしない（forking・starting のまま残った時は、人が確かめて直す）
+const putState=(file,o)=>{const f=openSync(file,'w');try{const b=Buffer.from(JSON.stringify(o)+'\n');if(writeSync(f,b)!==b.length)throw Error('short');fsyncSync(f);}finally{closeSync(f);}};
 const readState=file=>{try{const o=JSON.parse(readFileSync(file,'utf8'));return ['starting','git','idle','ended'].includes(o.state)&&Number.isSafeInteger(o.child)&&o.child>1&&(o.state!=='git'||(Number.isSafeInteger(o.git)&&o.git>1))?o:null;}catch{return null;}};
 const alone=pid=>{try{process.kill(pid,0);return false;}catch(e){return e.code==='ESRCH';}};
-export const quiet=(file,{boot=Date.now()-uptime()*1000}={})=>{try{if(statSync(file).mtimeMs<boot-60000)return true;}catch{return false;}const o=readState(file);return !!o&&(o.state==='ended'||(alone(o.child)&&(o.state==='idle'||(o.state==='git'&&gone(o.git)))));};
+export const quiet=file=>{const o=readState(file);return !!o&&(o.state==='ended'||(alone(o.child)&&(o.state==='idle'||(o.state==='git'&&gone(o.git)))));};
 const gone=pid=>{try{process.kill(win32?pid:-pid,0);return false;}catch(e){return e.code==='ESRCH';}},id=x=>exact({seq:x.seq,run_id:x.run_id,hash:'0'.repeat(64)});
 export function startLive({url,env=process.env,log,now=()=>Date.now(),gitMs=GIT_MS}){
  let child=null,started=false,ending=false,flying=null,waiting=null,idle=[],logFailed=0,bad=false,safe=false,confirmed=true;const state=log+'.state';
@@ -38,9 +38,10 @@ export function startLive({url,env=process.env,log,now=()=>Date.now(),gitMs=GIT_
  const sure=async()=>{for(let i=0;i<20;i++){if(quiet(state))return true;const o=readState(state);if(o?.state==='git')killTree(o.git);await new Promise(f=>setTimeout(f,100));}return false;};
  let settling=null;
  const dead=why=>{if(!child)return;child=null;note({result:'sender_gone',why});settling=(async()=>{confirmed=await sure();})();waiting=null;for(const g of idle)g();idle=[];};
- const start=()=>{started=true;try{child=fork(fileURLToPath(import.meta.url),[JSON.stringify({url,gitMs,state})],{env,execArgv:[],stdio:['ignore','ignore','ignore','ipc'],windowsHide:true});child.unref();child.channel?.unref?.();
+ const start=()=>{started=true;const token=randomUUID();try{putState(state,{state:'forking',token});}catch{note({result:'sender_gone',why:'mark'});return;}
+  try{child=fork(fileURLToPath(import.meta.url),[JSON.stringify({url,gitMs,state,token})],{env,execArgv:[],stdio:['ignore','ignore','ignore','ipc'],windowsHide:true});if(!child.pid)throw Error('no_child');child.unref();child.channel?.unref?.();
   child.on('message',m=>{const x={result:m.result,seq:m.seq,run_id:m.run_id};flying=null;settle(x);if(!note({...x,...(m.commit?{commit:m.commit}:{}),...(m.why?{why:m.why}:{})}))bad=true;next();});   // 結果を残せなければ、もう送らない
-  child.on('error',()=>dead('error'));child.on('exit',()=>{if(!ending)dead('exit');});}catch{note({result:'sender_gone',why:'start'});child=null;}};
+  child.on('error',()=>dead('error'));child.on('exit',()=>{if(!ending)dead('exit');});}catch{note({result:'sender_gone',why:'start'});if(!child?.pid)try{putState(state,{state:'ended',child:process.pid,token});}catch{}child=null;}};
  const next=()=>{if(flying||!waiting)return wake();const x=waiting,s=of(x.run_id);waiting=null;if(bad||s.blocked){no(x,bad?'log':'blocked');return wake();}
   const pending=[...s.open];if(!note({result:'try',...x}))return wake();tried(x);flying=x;try{child.send({h:x,pending},e=>{if(e)dead('send');});}catch{dead('send');}};   // 送る前の印がディスクに残せなければ送らない
  return {
@@ -60,14 +61,16 @@ export function startLive({url,env=process.env,log,now=()=>Date.now(),gitMs=GIT_
 }
 // ---- 送る側（別プロセス）----
 if(process.send&&process.argv[1]===fileURLToPath(import.meta.url)){
- const {url,gitMs,state}=JSON.parse(process.argv[2]),dir=mkdtempSync(join(tmpdir(),'vh-live-')),repo=join(dir,'repo'),win=process.platform==='win32';
- const mark=(st,git)=>putState(state,{state:st,child:process.pid,...(git?{git}:{})});mark('idle');
- let running=null,ending=false,base=null,doubt=null,checked=false;
+ const {url,gitMs,state,token}=JSON.parse(process.argv[2]),dir=mkdtempSync(join(tmpdir(),'vh-live-')),repo=join(dir,'repo'),win=process.platform==='win32';
+ const mark=(st,git)=>putState(state,{state:st,child:process.pid,token,...(git?{git}:{})});
+ // 親が残した印が、自分を作るための物でなければ、何もせずに終わる
+ try{const o=JSON.parse(readFileSync(state,'utf8'));if(o.state!=='forking'||o.token!==token)process.exit(1);}catch{process.exit(1);}mark('idle');
+ let running=null,prev=null,ending=false,base=null,doubt=null,checked=false;
  const git=(...a)=>new Promise((ok,ng)=>{
-  if(ending)return ng(Object.assign(Error('ending'),{timed:true}));try{mark('starting');}catch{return ng(Object.assign(Error('mark'),{timed:false}));}let out='',err='',timed=false;
-  const p=spawn('git',['-c','core.autocrlf=false','-c','user.name=vh-live','-c','user.email=vh-live@invalid','-c','commit.gpgsign=false',...a],{windowsHide:true,detached:!win,stdio:['ignore','pipe','pipe']});running=p;if(p.pid)mark('git',p.pid);
+  if(ending)return ng(Object.assign(Error('ending'),{timed:true}));try{if(prev&&!gone(prev))throw Error('left');mark('starting');}catch{return ng(Object.assign(Error('mark'),{timed:false}));}let out='',err='',timed=false;
+  const p=spawn('git',['-c','core.autocrlf=false','-c','user.name=vh-live','-c','user.email=vh-live@invalid','-c','commit.gpgsign=false','-c','gc.auto=0','-c','maintenance.auto=false',...a],{windowsHide:true,detached:!win,stdio:['ignore','pipe','pipe']});running=p;if(p.pid){prev=p.pid;mark('git',p.pid);}
   const t=setTimeout(()=>{timed=true;killTree(p.pid);},gitMs);p.stdout.on('data',x=>out+=x);p.stderr.on('data',x=>err+=x);
-  const end=c=>{clearTimeout(t);running=null;if(!ending)mark('idle');c===0?ok(out.trim()):ng(Object.assign(Error('git_failed'),{timed:timed||c===null,net:timed||c===null||/Could not resolve|Connection (timed out|reset|refused)|Network is unreachable|early EOF|unexpected disconnect/i.test(err),remote:/\[remote rejected\]/.test(out+err)&&/internal server error/i.test(out+err)&&!/permission|denied|protected|not allowed|403|429|lock|expected|fast-forward|stale/i.test(out+err)}));};
+  const end=c=>{clearTimeout(t);running=null;if(!ending&&gone(p.pid))mark('idle');c===0?ok(out.trim()):ng(Object.assign(Error('git_failed'),{timed:timed||c===null,net:timed||c===null||/Could not resolve|Connection (timed out|reset|refused)|Network is unreachable|early EOF|unexpected disconnect/i.test(err),remote:/\[remote rejected\]/.test(out+err)&&/internal server error/i.test(out+err)&&!/permission|denied|protected|not allowed|403|429|lock|expected|fast-forward|stale/i.test(out+err)}));};
   p.on('error',()=>end(-1));p.on('close',end);
  });
  const inRepo=(...a)=>git('-C',repo,...a),far=async()=>(await inRepo('ls-remote','--exit-code',url,'refs/heads/'+LIVE_BRANCH)).split('\t')[0];
