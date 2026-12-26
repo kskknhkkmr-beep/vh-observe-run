@@ -105,8 +105,8 @@ export async function runSegment({ config, segmentId, date, transport, clock, ou
       ledger.append("fetch_failed", { race_id: job.race.race_id, schedule_version: cur.version, fetch_started_at: new Date(startedAt).toISOString(), error: "ODDS_FETCH_FAILED" });
       counts.failed++;
     }
-    // このレースの最後の枠が済んだ。ここまでの先端を、発走前の証拠として送る係へ渡す（待たない・失敗しても取得は続ける）
-    if (onHead && job.at === Date.parse(cur.post_time) - Math.min(...config.poll_offsets_sec) * 1000) try { onHead({ ...ledger.head(), run_id: runId }); } catch {}
+    // 1回取るたびに、ここまでの先端を送る係へ渡す（待たない・失敗しても取得は続ける）
+    if (onHead) try { onHead({ ...ledger.head(), run_id: runId }); } catch {}
   }
   writeHead(outDir, ledger);
   event("VH_RUN_END", counts);

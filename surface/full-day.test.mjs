@@ -1,7 +1,7 @@
 // Kuro (2026-12-26): 実際の番組表3日分で、朝と昼の2回だけで全レースが取れることを確かめる（通信なし）
 import {canon,sha256} from './engine/adapter/src/canon.mjs';import test from 'node:test';import assert from 'node:assert/strict';import {spawnSync} from 'node:child_process';
 import {mkdtempSync,mkdirSync,writeFileSync,readFileSync} from 'node:fs';import {join} from 'node:path';import {tmpdir} from 'node:os';
-import {countDay} from './full-day-count.mjs';import {runSlot,loadConfig,validateInstallConfig} from './surface-run.mjs';import {TARGETS} from './remote-wire.mjs';import {initControl} from './auto-resume.mjs';import {DAYS,races,site} from './full-day-fixture.mjs';
+import {proofCheck} from './proof-check.mjs';import {countDay} from './full-day-count.mjs';import {runSlot,loadConfig,validateInstallConfig} from './surface-run.mjs';import {TARGETS} from './remote-wire.mjs';import {initControl} from './auto-resume.mjs';import {DAYS,races,site} from './full-day-fixture.mjs';
 const E={...process.env,GIT_AUTHOR_NAME:'t',GIT_AUTHOR_EMAIL:'t@t',GIT_COMMITTER_NAME:'t',GIT_COMMITTER_EMAIL:'t@t'},C='a'.repeat(40);
 const g=(cwd,a)=>{const r=spawnSync('git',a,{cwd,encoding:'utf8',env:E,maxBuffer:1<<26});if(r.status!==0)throw Error(a.join(' ')+r.stderr);return r.stdout;};
 const J=n=>new Date(n+9*3600e3).toISOString().slice(11,19);
@@ -107,10 +107,18 @@ test('置き場所が、鍵・設定・知らせの箱・プログラムの場�
  assert.equal(bad('C:\\vh\\store'),false);assert.equal(bad(undefined),false);
  for(const v of ['C:\\vh','C:\\vh\\control','C:/VH/Control/x','C:\\vh\\outbox','C:\\keys','C:\\keys\\private','C:\\vh\\other\\..\\control','C:\\vh\\.\\control','vh\\store'])assert.equal(bad(v),true,v);
 });
-test('発走前の証拠：全レースで、4枠を含む先端が、発走より4分以上前に送る係へ渡る（同時刻のレースも）',async()=>{
- const d='2026-12-27',extra={'202609050199':'14:15','202607050199':'14:15','202606050198':'14:16'},heads=[],w=world([d],{all_races_from:d+'-2'}),b=await w.run(d,2,{extra,live:(h,n)=>heads.push({...h,n})});
- assert.equal(b.count.complete,17);const rows=b.ledger.trim().split('\n').map(l=>JSON.parse(l)),post=races(d,extra);
- for(const h of heads){assert.deepEqual(Object.keys(h).sort(),['hash','n','run_id','seq']);assert.equal(rows[h.seq].hash,h.hash);}      // 後から台帳と照らして同じ物だと言える
- for(const r of rows.filter(r=>r.type==='odds_snapshot')){const T=Date.parse(d+'T'+post.get(r.body.race_id)+':00+09:00');assert.ok(heads.some(h=>h.seq>=r.seq&&T-h.n>=240000),r.body.race_id);}
+test('発走前の証拠：GitHubの受付時刻（模擬）で照合する。送ってから5秒なら全レースの最後の1回まで証明、20秒なら最後の1回だけ間に合わない',async()=>{
+ const d='2026-12-27',run='trial-202612272-1',extra={'202609050199':'14:15','202607050199':'14:15','202606050198':'14:16'},hs=[],w=world([d],{all_races_from:d+'-2'}),b=await w.run(d,2,{extra,live:(h,n)=>hs.push({h:{seq:h.seq,hash:h.hash,run_id:h.run_id},n})});
+ assert.equal(b.count.complete,17);const ledger=b.ledger.trim().split('\n').map(l=>JSON.parse(l)),sha=i=>i.toString(16).padStart(40,'0'),heads=hs.map((x,i)=>({commit:sha(i),...x.h}));
+ const runs=(ms,o={})=>hs.map((x,i)=>({head_sha:sha(i),created_at:new Date(x.n+ms).toISOString(),event:'push',head_branch:'vh-live-head',...o})),chk=(r,h=heads,l=ledger,q=run)=>proofCheck({ledger:l,heads:h,runs:r,run:q});
+ const a=chk(runs(5000));assert.ok(a.ok&&a.races.length===17&&a.races.every(x=>x.latest_proven&&x.proven===4),JSON.stringify(a.races.filter(x=>!x.latest_proven)));
+ const c=chk(runs(20000));assert.ok(c.races.every(x=>!x.latest_proven&&x.reason==='late_receipt'&&x.proven>=2));
+ assert.ok(chk(runs(3600e3)).races.every(x=>x.proven===0));                                       // 終わってからの一括では証明にならない
+ assert.ok(chk([]).races.every(x=>x.reason==='no_receipt'));                                        // 受付の記録が無い
+ assert.ok(chk(runs(5000,{head_branch:'main'})).races.every(x=>x.proven===0));                     // 別の枝
+ assert.ok(chk(runs(5000),heads.map(h=>({...h,run_id:'trial-202612271-1'}))).races.every(x=>x.proven===0));   // 別の回
+ assert.ok(chk(runs(5000),heads.map(h=>({...h,hash:'0'.repeat(64)}))).races.every(x=>x.proven===0));         // 中身が違う
+ assert.ok(chk(runs(-60000)).races.some(x=>x.reason==='clock_mismatch'));                           // 取る前に受け付けたことになる矛盾
+ const bad=structuredClone(ledger);bad[5].body.odds_count=99;assert.equal(chk(runs(5000),heads,bad).ok,false);
 });
 test('送る係が例外を出しても、取得は全部続く',async()=>{const d='2026-12-27',w=world([d],{all_races_from:d+'-2'}),b=await w.run(d,2,{live:()=>{throw Error('x');}});assert.equal(b.count.complete,14);});
