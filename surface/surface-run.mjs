@@ -79,16 +79,24 @@ export async function runSlot({config,segment,now=Date.now(),installedCommit,fet
   }
   notify(sig('started'));
   const rootNow=()=>read(join(control,'current.json')).root,mark=join(control,name+'.denied');
-  // 断られた直後、記録する前に止まっていた時も、断られたことを忘れない。その日はもう取りに行かない
-  if(all&&!refusedSaved(rootNow(),date,segment)){
-   if(existsSync(mark)){
-    const status=read(mark).status,again=prior.deniedDate===date,n=again?prior.consecutiveDenied:prior.lastDayOutcome==='denied'&&prior.lastDay!==date?Math.min(2,prior.consecutiveDenied+1):1,stop=status===401||n>=2;
-    replace(join(control,'resume.json'),{...prior,consecutiveDenied:n,lastDay:date,lastDayOutcome:'denied',deniedDate:date});
-    const signal=buildSignal({event:stop?'halted':'stopped',date,segment,reason_class:status===401?'unauthorized':'refused',http_status:status,consecutive_denied:n});
-    if(stop&&!existsSync(join(control,'halted.json')))putNew(join(control,'halted.json'),JSON.stringify({date,segment,reason_class:signal.reason_class,signal})+'\n');
-    tell(signal);finish('refused');return {ok:false,stage:'held_same_day',built:0};
+  // 断られた直後、記録する前に止まっていた時も、断られたことを忘れない。朝の拒否は昼も、前の開催日の拒否は次の開催日も見つける
+  if(all){
+   let st=prior;
+   for(const n of readdirSync(control).filter(n=>/^surface-slot-\d{4}-\d{2}-\d{2}-[12]\.denied$/.test(n)).sort()){
+    const day=n.slice(13,23),seg=Number(n.slice(24,25)),seen=join(control,n+'.seen');
+    if(existsSync(seen)||refusedSaved(rootNow(),day,seg))continue;
+    if(st.deniedDate!==day){
+     const status=read(join(control,n)).status,count=st.lastDayOutcome==='denied'&&st.lastDay!==day?Math.min(2,st.consecutiveDenied+1):1,stop=status===401||count>=2;
+     st={...st,consecutiveDenied:count,lastDay:day,lastDayOutcome:'denied',deniedDate:day};
+     const signal=buildSignal({event:stop?'halted':'stopped',date:day,segment:seg,reason_class:status===401?'unauthorized':'refused',http_status:status,consecutive_denied:count});
+     if(stop&&!existsSync(join(control,'halted.json')))putNew(join(control,'halted.json'),JSON.stringify({date:day,segment:seg,reason_class:signal.reason_class,signal})+'\n');
+     tell(signal);replace(join(control,'resume.json'),st);
+     if(stop){putNew(seen,'1\n');finish('refused');return {ok:false,stage:'halted',built:0};}
+    }
+    putNew(seen,'1\n');
    }
-   if(prior.deniedDate===date&&prior.lastDayOutcome==='denied'&&!deniedToday(rootNow(),date)){finish('refused');return {ok:false,stage:'held_same_day',built:0};}
+   const today=readdirSync(control).some(n=>n.startsWith('surface-slot-'+date+'-')&&n.endsWith('.denied'))||(st.deniedDate===date&&st.lastDayOutcome==='denied');
+   if(today&&!deniedToday(rootNow(),date)){finish('refused');return {ok:false,stage:'held_same_day',built:0};}
   }
   // 取り終えていて送るだけの時は、時刻や回数の制限にかけない
   const sendOnly=all&&!!completed(rootNow(),date,segment);
@@ -136,6 +144,7 @@ export async function runSlot({config,segment,now=Date.now(),installedCommit,fet
   const policy={mode:'offline-only',enabled:true,approvedDates:config.raceDays,genesisApproved:true,...(all?{startUntil}:{}),...policyBase,...(config.initialBases?{initialBases:config.initialBases}:{})};
   const seenNotify=event=>{if(event.event!=='started')notify(event);};
   const r=await runAutoSlot({control,policy,now,segment,commit:PIN,packageSha:PACKAGE_SHA,notify:seenNotify,observe});
+  if(all&&existsSync(mark)&&!existsSync(mark+'.seen'))putNew(mark+'.seen','1\n');   // ふつうの流れで、断られたことを記録し終えた
   const root=rootNow();
   p.target=heads(root,git);replace(pending,p);
   // On local inconsistency or incomplete publication do not export an unknown state.

@@ -1,22 +1,23 @@
 // Kuro (2026-12-26): わざと壊す試験。5分おきの起動を1回分まわし、強制終了・通信断・出遅れ・送信失敗・拒否を起こす（通信なし）
 import test from 'node:test';import assert from 'node:assert/strict';import {spawnSync} from 'node:child_process';
 import {mkdtempSync,mkdirSync,writeFileSync,readFileSync,existsSync} from 'node:fs';import {join} from 'node:path';import {tmpdir} from 'node:os';import {fileURLToPath} from 'node:url';
-import {initControl} from './auto-resume.mjs';import {countDay} from './full-day-count.mjs';import {candidates,rosterParsers} from './full-roster.mjs';
+import {liveDeps} from './live-bridge.mjs';import {initControl} from './auto-resume.mjs';import {countDay} from './full-day-count.mjs';import {candidates,rosterParsers} from './full-roster.mjs';
 const E={...process.env,GIT_AUTHOR_NAME:'t',GIT_AUTHOR_EMAIL:'t@t',GIT_COMMITTER_NAME:'t',GIT_COMMITTER_EMAIL:'t@t'},CHILD=fileURLToPath(new URL('./retry-child.mjs',import.meta.url));
 const g=(cwd,a)=>{const r=spawnSync('git',a,{cwd,encoding:'utf8',env:E,maxBuffer:1<<27});if(r.status!==0)throw Error(a.join(' ')+r.stderr);return r.stdout;};
 const DEC={'06':'2026060508','09':'2026090508'},JAN={'06':'2027060101','08':'2027080101'};
-export function slot({day='2026-12-27',segment=2,meets=DEC,from='11:50:50',...o}={}){
- const dir=mkdtempSync(join(tmpdir(),'try-')),rem=join(dir,'rem'),control=join(dir,'control');mkdirSync(rem);mkdirSync(control);const remotes={},bases={};
+export function slot({day='2026-12-27',segment=2,meets=DEC,from='11:50:50',keep=null,...o}={}){
+ let remotes={},bases={};const dir=mkdtempSync(join(tmpdir(),'try-')),rem=join(dir,'rem'),control=keep?.control??join(dir,'control');
+ if(keep){remotes=keep.remotes;bases=keep.bases;}else{mkdirSync(rem);mkdirSync(control);
  for(const [s,b,f] of [['private','main','README.md'],['public','vh-trial-head','heads-trial.jsonl']]){const w=join(rem,s),bare=join(rem,s+'.git');g(rem,['init','-q','-b',b,w]);writeFileSync(join(w,f),s==='public'?'':'x');g(w,['add','.']);g(w,['commit','-qm','i']);g(rem,['clone','-q','--bare',w,bare]);remotes[s]={url:bare,branch:b};bases[s]=g(bare,['rev-parse','refs/heads/'+b]).trim();}
  const root=mkdtempSync(join(tmpdir(),'vh-connection-fixture-surface-'));for(const s of ['private','public']){const d=join(root,s+'.git');g(root,['clone','-q','--bare','--single-branch','--branch',remotes[s].branch,remotes[s].url,d]);if(s==='public'){g(d,['update-ref','refs/heads/main','refs/heads/vh-trial-head']);g(d,['symbolic-ref','HEAD','refs/heads/main']);}}
- initControl(control,root);
- const at=x=>Date.parse(day+'T'+x+'+09:00'),W={day,segment,meets,dir,log:join(dir,'log'),clock:join(dir,'clock'),...o,config:{control,expectedCommit:'a'.repeat(40),raceDays:[day],remotes,initialBases:bases,all_races_from:day+'-1'}};writeFileSync(W.log,'');
+ initControl(control,root);}
+ const at=x=>Date.parse(day+'T'+x+'+09:00'),W={day,segment,meets,dir,log:join(dir,'log'),clock:join(dir,'clock'),...o,config:{control,expectedCommit:'a'.repeat(40),raceDays:['2026-12-27','2027-01-04'],remotes,initialBases:bases,all_races_from:'2026-12-27-1'}};writeFileSync(W.log,'');
  const last=o.until?at(o.until):segment===1?at('11:40:20'):at('16:25:50');let busy=0,starts=0;
  for(let t=at(from);t<=last;t+=300000){if(t<busy)continue;starts++;W.now=t;writeFileSync(W.clock,String(t));writeFileSync(join(dir,'w.json'),JSON.stringify(W));   // 動いている間の起動は無視される
   const r=spawnSync(process.execPath,['--no-warnings',CHILD,join(dir,'w.json')],{encoding:'utf8'});if(r.status!==0&&r.signal!=='SIGKILL')throw Error(r.stderr);busy=Number(readFileSync(W.clock,'utf8'));}
  const run=`trial-${day.replaceAll('-','')}${segment}-1`,f=x=>spawnSync('git',['-C',remotes.private.url,'show',`main:fixtures/trial/${day}/seg${segment}/${run}/${x}`],{encoding:'utf8',maxBuffer:1<<27}).stdout,ledger=f('ledger.jsonl');
  const log=readFileSync(W.log,'utf8').split('\n').filter(Boolean).map(l=>JSON.parse(l)),pub=g(remotes.public.url,['show','vh-trial-head:heads-trial.jsonl']).split('\n').filter(Boolean).map(l=>JSON.parse(l).run_id);
- return {count:ledger?countDay({ledger,head:f('head.json'),date:day,segment}):null,log,starts,pub,run,events:log.filter(x=>x.event).map(x=>x.event+'/'+x.reason),ends:log.filter(x=>'end' in x).map(x=>x.end),fetches:log.filter(x=>x.fetch),control,halted:existsSync(join(control,'halted.json'))||existsSync(join(control,'mirror-halted.json'))};
+ return {remotes,bases,count:ledger?countDay({ledger,head:f('head.json'),date:day,segment}):null,log,starts,pub,run,events:log.filter(x=>x.event).map(x=>x.event+'/'+x.reason),ends:log.filter(x=>'end' in x).map(x=>x.end),fetches:log.filter(x=>x.fetch),control,halted:existsSync(join(control,'halted.json'))||existsSync(join(control,'mirror-halted.json'))};
 }
 const full=(x,n)=>{assert.deepEqual([x.count?.listed,x.count?.complete,x.count?.status,x.halted],[n,n,'ok',false],JSON.stringify([x.count,x.ends]));assert.deepEqual(x.pub,[x.run]);};
 test('何も起きない日：1回目で終わり、後の起動は通信せずにすぐ終わる',()=>{const x=slot();full(x,14);assert.ok(x.ends.slice(1).every(e=>e==='already_finished'));assert.equal(new Set(x.fetches.filter(f=>f.fetch==='odds').map(f=>f.t+f.id)).size,56);assert.deepEqual([...new Set(x.events)],['started/none']);});
@@ -53,4 +54,20 @@ test('普通に断られた時も、続けて断られた日数は1日として�
 test('通信の数：普段は200回以内。どれだけやり直しても、1つの回で600回を越えない',()=>{
  const a=slot();assert.ok(a.fetches.length<=200,String(a.fetches.length));
  const b=slot({badPage:'202609050811',kills:Array.from({length:40},(_,i)=>{const m=12*60+i*6;return String(Math.floor(m/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0')+':30';})});assert.ok(b.fetches.length<=600,String(b.fetches.length));
+});
+const MORNING={segment:1,from:'09:20:20',until:'09:20:20',deny:'10:00:00',dieOnDeny:true};   // 朝に断られた瞬間に落ち、その後の朝の起動はない
+for(const st of [403,429,401])test(`朝に断られて（${st}）落ちたまま昼になっても、昼は1回も通信しない。拒否は知らせる`,()=>{
+ const a=slot({...MORNING,denyStatus:st});assert.equal(a.events.filter(e=>/refused|unauthorized/.test(e)).length,0);
+ const b=slot({keep:a});assert.equal(b.fetches.length,0,JSON.stringify(b.ends));assert.ok(b.events.includes(st===401?'halted/unauthorized':'stopped/refused'),String(b.events));assert.equal(b.halted,st===401);
+ const c=slot({keep:a,day:'2027-01-04',segment:1,meets:JAN,from:'09:20:20'});
+ if(st===401)assert.equal(c.fetches.length,0);else full2(c,9);
+});
+test('昼に断られて落ちたまま次の開催日になった時：前の拒否を数えてから再開し、もう一度断られたら完全停止',()=>{
+ const a=slot({deny:'14:00:00',dieOnDeny:true,until:'11:50:50'}),b=slot({keep:a,day:'2027-01-04',segment:1,meets:JAN,from:'09:20:20',deny:'10:00:00'});
+ assert.ok(b.events.includes('stopped/refused')&&b.events.includes('halted/refused'),String(b.events));assert.equal(b.halted,true);assert.equal(b.fetches.filter(f=>f.t>='10:00:00').length,1);
+});
+const full2=(x,n)=>{assert.deepEqual([x.count?.listed,x.count?.complete,x.count?.status,x.halted],[n,n,'ok',false],JSON.stringify([x.count,x.ends]));assert.ok(x.pub.includes(x.run));};
+test('通信を出す直前の書き込みが遅れて発走5分前になったら、通信は出ない',async()=>{
+ for(const [cost,sent] of [[0,1],[1,0],[2,0],[5000,0]]){let n=99999,k=0;const d=liveDeps({fetch:async()=>{k++;return {status:200,ok:true,headers:{get:()=>''},arrayBuffer:async()=>new Uint8Array()};},clock:{now:()=>n,sleepUntil:async t=>{n=Math.max(n,t);}},full:true,onSend:()=>{n+=cost;}});
+  d.sendLimit.until=100000;await d.transport.getWinOddsRaw('202606050801').catch(()=>{});assert.equal(k,sent,String(cost));}
 });
