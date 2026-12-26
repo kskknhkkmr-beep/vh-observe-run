@@ -1,13 +1,13 @@
 // 発走前の証拠を送る係の試験（手元の git だけ。通信なし）
 import test from 'node:test';import assert from 'node:assert/strict';import {spawnSync,spawn} from 'node:child_process';
-import {mkdtempSync,writeFileSync,readFileSync,existsSync,readdirSync} from 'node:fs';import {join} from 'node:path';import {tmpdir} from 'node:os';
-import {startLive,exact,LIVE_BRANCH} from './live-head.mjs';
+import {unlinkSync,utimesSync,mkdtempSync,writeFileSync,readFileSync,existsSync,readdirSync} from 'node:fs';import {join} from 'node:path';import {tmpdir} from 'node:os';
+import {startLive,exact,quiet,LIVE_BRANCH} from './live-head.mjs';
 const E={...process.env,GIT_AUTHOR_NAME:'t',GIT_AUTHOR_EMAIL:'t@t',GIT_COMMITTER_NAME:'t',GIT_COMMITTER_EMAIL:'t@t'},g=(cwd,...a)=>{const r=spawnSync('git',a,{cwd,encoding:'utf8',env:E});if(r.status!==0)throw Error(r.stderr);return r.stdout;};
 const nap=ms=>new Promise(f=>setTimeout(f,ms)),H=n=>({seq:n,hash:n.toString(16).padStart(64,'0'),run_id:'trial-202612272-1'});
 function remote({slow=0,branch=LIVE_BRANCH}={}){const d=mkdtempSync(join(tmpdir(),'lr-')),w=join(d,'w'),b=join(d,'b.git');g(d,'init','-q','-b',branch,w);writeFileSync(join(w,'heads-live.jsonl'),'');g(w,'add','.');g(w,'commit','-qm','i');g(d,'clone','-q','--bare',w,b);
- if(slow)writeFileSync(join(b,'hooks','pre-receive'),'#!/bin/sh\nsleep '+slow+'\n',{mode:0o755});return {b,log:join(d,'log'),lines:()=>g(b,'show',LIVE_BRANCH+':heads-live.jsonl').split('\n').filter(Boolean).map(l=>JSON.parse(l)),notes:()=>existsSync(join(d,'log'))?readFileSync(join(d,'log'),'utf8').split('\n').filter(Boolean).map(l=>{try{return JSON.parse(l);}catch{return null;}}).filter(Boolean):[]};}
+ if(slow)writeFileSync(join(b,'hooks','pre-receive'),'#!/bin/sh\nsleep '+slow+'\n',{mode:0o755});const log=join(d,'log');writeFileSync(log+'.state','{"state":"ended","child":999999}\n');return {b,log,lines:()=>g(b,'show',LIVE_BRANCH+':heads-live.jsonl').split('\n').filter(Boolean).map(l=>JSON.parse(l)),notes:()=>existsSync(join(d,'log'))?readFileSync(join(d,'log'),'utf8').split('\n').filter(Boolean).map(l=>{try{return JSON.parse(l);}catch{return null;}}).filter(Boolean):[]};}
 // 「送ろうとした」印（try）は、起動し直した時のための物。結果だけを見る
-const N=r=>r.notes().filter(x=>x.result!=='try');
+const N=r=>r.notes().filter(x=>!['try','carried'].includes(x.result));
 test('順に送り、公開側には seq・hash・run_id だけが残る',async()=>{const r=remote(),l=startLive({url:r.b,log:r.log});l.push({...H(5),odds:'2.9'});await nap(900);l.push(H(9));await l.close();assert.deepEqual(r.lines(),[H(5),H(9)]);assert.deepEqual(N(r).map(x=>x.result),['sent','sent']);});
 test('送信が1回3秒かかっても、取得側は止まらない。たまった分は一番新しい先端1つで送る',async()=>{
  const r=remote({slow:3}),l=startLive({url:r.b,log:r.log});let worst=0,last=Date.now();const t=setInterval(()=>{const n=Date.now();worst=Math.max(worst,n-last-20);last=n;},20);
@@ -53,4 +53,16 @@ test('続けて送っている途中で落ちた時：前の「届いた」で�
  {const r=remote();put(r,[H(1)]);writeFileSync(r.log,L({result:'try',...H(1)})+L({result:'unknown',seq:1,run_id:id})+L({result:'try',...H(2)}));const l=startLive({url:r.b,log:r.log});l.push(H(3));await l.close();assert.deepEqual(r.lines(),[H(1)]);}   // 不明が2つなら、両方そろうまで送らない
  for(const t of [L({result:'try',...H(1)})+L({result:'try',...H(3)})+L({result:'sent',seq:2,run_id:id}),L({result:'try',...H(1)})+L({result:'sent',seq:1,run_id:id})+L({result:'sent',seq:1,run_id:id})]){const r=remote();writeFileSync(r.log,t);const l=startLive({url:r.b,log:r.log});l.push(H(5));await l.close();assert.equal(N(r).at(-1).why,'log');}});
 test('送信中に増えた分は一番新しい1つだけ。記録は try と結果が必ず交互に並ぶ',async()=>{const r=remote({slow:1}),l=startLive({url:r.b,log:r.log});for(let i=1;i<=5;i++)l.push(H(i));await l.close();assert.deepEqual(r.lines(),[H(1),H(5)]);assert.deepEqual(r.notes().map(x=>x.result+x.seq),['try1','sent1','try5','sent5']);});
-test('終わりを確かめられなかった日は、その日の別の回でも送らない。次の日は送る',async()=>{const r=remote(),at='2026-12-27T00:00:00Z';writeFileSync(r.log,JSON.stringify({at,result:'try',...H(1)})+'\n'+JSON.stringify({at,result:'not_ended',seq:1,run_id:H(1).run_id})+'\n');const l=startLive({url:r.b,log:r.log});l.push({...H(1),run_id:'trial-202612271-1'});const o={...H(1),run_id:'trial-202612281-1'};l.push(o);await l.close();assert.deepEqual(r.lines(),[o]);});
+test('try が2つ続く記録は不採用。起動し直しを2回くり返した時は、境目が残り、不明を持ち続ける',async()=>{const at='2026-12-27T00:00:00Z',L=o=>JSON.stringify({at,...o})+'\n',id=H(1).run_id;
+ {const r=remote();writeFileSync(r.log,L({result:'try',...H(1)})+L({result:'try',...H(2)})+L({result:'sent',seq:2,run_id:id}));const l=startLive({url:r.b,log:r.log});l.push(H(5));await l.close();assert.equal(N(r).at(-1).why,'log');assert.deepEqual(r.lines(),[]);}
+ const r=remote();writeFileSync(r.log,L({result:'try',...H(1)}));for(const n of [2,3]){const l=startLive({url:r.b,log:r.log});l.push(H(n));await l.close();}assert.deepEqual(r.notes().map(x=>x.result+x.seq),['try1','carried1','try2','held_unknown2','try3','held_unknown3']);assert.deepEqual(r.lines(),[]);
+ const l=startLive({url:r.b,log:r.log});assert.equal((await l.close()).unknown,1);});
+test('終わりの印が無い時：回や日付が変わっても送らない。終わりを確かめられたら送る',async()=>{const o={...H(1),run_id:'trial-202612281-1'},me=process.pid,go=async(st,age)=>{const r=remote();writeFileSync(r.log,JSON.stringify({at:'2026-12-27T00:00:00Z',result:'try',...H(1)})+'\n');if(st===null)unlinkSync(r.log+'.state');else writeFileSync(r.log+'.state',st);if(age)utimesSync(r.log+'.state',1,1);const l=startLive({url:r.b,log:r.log});l.push(o);await l.close();return r.lines().length;},J=JSON.stringify;
+ assert.equal(await go(J({state:'starting',child:999999})),0);                    // git を始める直前に落ちた：確かめようがない
+ assert.equal(await go(J({state:'git',child:999999,git:me})),spawnSync('ps',['-o','pgid=','-p',String(me)],{encoding:'utf8'}).stdout.trim()===String(me)?0:1);
+ assert.equal(await go(J({state:'idle',child:me})),0);                              // 送る係がまだいる
+ assert.equal(await go('{"sta'),0);assert.equal(await go(null),0);                  // 印が壊れている・無い
+ assert.equal(await go(J({state:'git',child:999999,git:999998})),1);assert.equal(await go(J({state:'idle',child:999999})),1);assert.equal(await go(J({state:'ended',child:me})),1);
+ assert.equal(await go(J({state:'starting',child:999999}),true),1);                // 印より後に、パソコンが起動し直された
+});
+test('終わりの印を書けない時は、次の回が送らない',async()=>{const r=remote(),l=startLive({url:r.b,log:r.log});l.push(H(1));await nap(900);writeFileSync(r.log+'.state','x');const w=join(r.b,'hooks','pre-receive');assert.equal(quiet(r.log+'.state'),false);const k=startLive({url:r.b,log:r.log});k.push({...H(1),run_id:'trial-202612281-1'});await k.close();assert.deepEqual(r.lines(),[H(1)]);await l.close();assert.equal(quiet(r.log+'.state'),true);});
