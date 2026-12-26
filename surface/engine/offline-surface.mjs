@@ -54,12 +54,17 @@ export async function offlineRun(root,{date,segment,mode,minute,enabled=true,gen
   if(existsSync(out))return 'duplicate';
   mkdirSync(out,{recursive:true});
   if(existsSync(prior))copyFileSync(prior,join(out,'ledger.jsonl'));
+  // 途中で止まった回の残り。正式な記録（prior）の続きで、鎖が正しい時だけ使う
+  if(deps?.partial){
+   const base=existsSync(prior)?readFileSync(prior):Buffer.alloc(0),test=join(out,'partial-check.jsonl');
+   if(deps.partial.length>base.length&&deps.partial.subarray(0,base.length).equals(base)){writeFileSync(test,deps.partial,{flag:'wx'});if(verify(test,anchor).ok)copyFileSync(test,join(out,'ledger.jsonl'));rmSync(test);}
+  }
   const start=Date.parse(date+'T00:00:00+09:00')+minute*60000;
   let now=start;
   const clock=deps?.clock??{now:()=>now,sleepUntil:async(t)=>{now=Math.max(now,t);}};
   // No liveTransport, no config with endpoints, no environment event impersonation.
   if(process.env.GITHUB_OUTPUT)throw Error('outside offline environment');
-  const code=await (deps?.maxRaces===Infinity?runAll:runSegment)({config:deps?.config??CONFIG,segmentId:segment,date,transport:deps?.transport??fakeTransport(date,segment,status,events),clock,outDir:out,runId:id.run,externalHead:anchor,maxRaces:deps?.maxRaces??(mode==='trial'?1:Infinity),...(deps?.sendLimit?{sendLimit:deps.sendLimit}:{})});
+  const code=await (deps?.maxRaces===Infinity?runAll:runSegment)({config:deps?.config??CONFIG,segmentId:segment,date,transport:deps?.transport??fakeTransport(date,segment,status,events),clock,outDir:out,runId:id.run,externalHead:anchor,maxRaces:deps?.maxRaces??(mode==='trial'?1:Infinity),...(deps?.sendLimit?{sendLimit:deps.sendLimit}:{}),...(deps?.mode?{mode:deps.mode}:{})});
   if(code!==0 && code!==5) return hold('observe_failed');
   const ledger=join(out,'ledger.jsonl'), headp=join(out,'head.json');
   if(!existsSync(ledger)||!existsSync(headp))return hold('no_record');

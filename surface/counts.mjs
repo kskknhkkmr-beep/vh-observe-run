@@ -45,7 +45,7 @@ function tally(rows,races,offsets,date,detail){
  const seen=[];
  for(const r of rows){
   const b=r.body;
-  if(r.type==='access_denied')continue;
+  if(r.type==='access_denied'||r.type==='resumed')continue;
   need(isObj(b)&&st.has(b.race_id));const s=st.get(b.race_id);
   if(r.type==='schedule_version'){
    need(b.version===s.versions.length+1&&(b.version>1||onDay(b.post_time)===time(s.race.post_time)));

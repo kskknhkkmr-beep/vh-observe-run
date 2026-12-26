@@ -58,10 +58,9 @@ test('発走時刻が変わって別のレースと同じ時刻になっても�
  const d='2026-12-27',w=world([d],{all_races_from:d+'-2'}),b=await w.run(d,2,{move:{id:'202609050109',after:'13:30:00',to:'14:15'}});
  assert.deepEqual([b.count.listed,b.count.complete],[14,14]);assert.equal(b.ledger.split('\n').filter(l=>l.includes('"schedule_version"')&&l.includes('202609050109')).length>=2,true);
 });
-test('写しは、封印した元の版と決めた所だけが違う',()=>{
- const f=p=>readFileSync(new URL(p,import.meta.url),'utf8').split('\n').map(l=>l.replace('./adapter/src/','./')),a=f('./engine/adapter/src/run.mjs'),b=f('./engine/run-all.mjs');
- const onlyA=a.filter(l=>!b.includes(l)),onlyB=b.filter(l=>!a.includes(l));
- assert.equal(onlyA.length,2);assert.match(onlyA[0],/^export async function runSegment/);assert.match(onlyA[1],/if \(job\.at < clock\.now\(\)\) continue/);assert.equal(onlyB.length,9);
+test('封印した元の版を1文字も変えていない。写しは元の行をほぼ全部そのまま持つ',()=>{
+ const f=p=>readFileSync(new URL(p,import.meta.url),'utf8'),a=f('./engine/adapter/src/run.mjs');assert.equal(sha256(a),'7caeb97c6ae605ff07532d166db1c36118f90f9af2f0eba9cd46226e9bfb9767');
+ const n=t=>t.replaceAll('./adapter/src/','./').split('\n'),b=n(f('./engine/run-all.mjs'));assert.equal(n(a).filter(l=>!b.includes(l)).length,6);
 });
 test('分け目：11:55発走までは朝、12:00発走は昼で取れる。11:56発走は間に合わず、理由が出る',async()=>{
  const d='2026-12-27',extra={'202607050101':'11:55','202607050102':'11:56','202607050103':'12:00'},w=world([d],{all_races_from:d+'-1'}),a=await w.run(d,1,{extra}),b=await w.run(d,2,{extra});

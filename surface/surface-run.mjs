@@ -17,6 +17,9 @@ import {putNew,replace,read,acquireLock} from './durable-state.mjs';
 // Same start cutoffs as surface-start-gate (09:20–09:30, 11:50–12:00 JST).
 // 昼の始まりは、昼休みの切れ目（午前の最後の取得 11:45 まで、午後の最初の準備 11:58 から）に合わせる
 const SLOT={1:{start:560,cutoff:570},2:{start:710,cutoff:720}};
+// 全レースの回は、5分おきの起動で終わるまで面倒を見る。この時刻までなら、遅れても始めて残りを取る
+const LAST_START={1:705,2:990},MAX_TRIES=12,LOCK_WAIT_MS=240000;
+const runOf=(date,segment)=>'trial-'+date.replaceAll('-','')+segment+'-1';
 const HEX40=/^[0-9a-f]{40}$/;
 const realDay=d=>typeof d==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(d)&&new Date(d+'T00:00:00Z').toISOString().slice(0,10)===d;
 
@@ -44,8 +47,16 @@ export async function runSlot({config,segment,now=Date.now(),installedCommit,fet
  const t=jst(now),date=t.date,s=SLOT[segment],control=config.control;
  if(!config.raceDays.includes(date))return {ok:false,stage:'not_race_day'};
  if(!s)return {ok:false,stage:'bad_segment'};
+ const all=config.all_races_from!==undefined&&date+'-'+segment>=config.all_races_from,name='surface-slot-'+date+'-'+segment,finished=join(control,name+'.done');
+ const startUntil=all?LAST_START[segment]:s.cutoff,late=m=>m<s.start||m>=startUntil,tell=notify;
+ const finish=stage=>{if(all&&!existsSync(finished))putNew(finished,JSON.stringify({stage})+'\n');};
+ if(all&&existsSync(finished))return {ok:true,stage:'already_finished',built:0};
  let release;
- try{release=acquireLock(join(control,'surface-slot-lock.sqlite'));}catch(e){return {ok:false,stage:'busy_or_interrupted'};}
+ // 朝の回の片付けが長引いている時は、少し待つ
+ for(const until=clock.now()+(all?LOCK_WAIT_MS:0);;){
+  try{release=acquireLock(join(control,'surface-slot-lock.sqlite'));break;}catch(e){if(clock.now()>=until)return {ok:false,stage:'busy_or_interrupted'};await clock.sleepUntil(clock.now()+5000);}
+ }
+ if(all)now=clock.now();
  try{
   const prior=read(join(control,'resume.json'));
   const sig=(event,reason_class='none')=>buildSignal({event,date,segment,reason_class,consecutive_denied:prior.consecutiveDenied});
@@ -67,9 +78,14 @@ export async function runSlot({config,segment,now=Date.now(),installedCommit,fet
    notify(sig('started'));return halt('version-halted.json','version_mismatch');
   }
   notify(sig('started'));
-  if(t.minute<s.start||t.minute>=s.cutoff)return {ok:false,stage:'outside_window',built:0};
-  const claim=join(control,'surface-slot-'+date+'-'+segment+'.claim');
-  try{putNew(claim,'claimed\n');}catch{return {ok:false,stage:'duplicate_or_claim_failed',built:0};}
+  if(late(jst(now).minute))return {ok:false,stage:'outside_window',built:0};
+  const tries=readdirSync(control).filter(n=>n===name+'.claim'||n.startsWith(name+'.claim-')).length;
+  // 取得元まで行った回数だけを数える。家の通信が切れている間の起動は数えない
+  const reached=readdirSync(control).filter(n=>n.startsWith(name+'.reach-')).length;
+  if(all&&reached>=MAX_TRIES)return {ok:false,stage:'too_many_tries',built:0};
+  try{putNew(join(control,name+'.claim'+(all&&tries?'-'+(tries+1):'')),'claimed\n');}catch{return {ok:false,stage:'duplicate_or_claim_failed',built:0};}
+  // 5分後に自分でやり直すので、通信切れや途中停止は3回続くまで知らせない。断られた時と記録の食い違いは、すぐ知らせる
+  notify=e=>{if(all&&tries<2&&e.event==='stopped'&&['transient','interrupted'].includes(e.reason_class))return;tell(e);};
   const rootNow=()=>read(join(control,'current.json')).root;
   const pending=join(control,'mirror-pending.json');
   const baseRoot=rootNow();
@@ -77,6 +93,8 @@ export async function runSlot({config,segment,now=Date.now(),installedCommit,fet
   const failure=(stage='mirror_preflight_failed')=>{notify(sig('stopped','transient'));return {ok:false,stage,built:0};};
   try{
    base=heads(baseRoot,git);remote=remoteHeads(baseRoot,config.remotes,git);
+   // 手元の保存を終えてから、控えを書く前に止まっていた時
+   if(all&&existsSync(pending)){const q=read(pending),c=q&&!q.target&&q.date?completed(baseRoot,q.date,q.segment):null;if(c&&c.privateCommit===base.private&&c.publicCommit===base.public)replace(pending,{...q,target:base});}
    if(existsSync(pending)){
     p=read(pending);
     if(!p||!p.verified||typeof p.verified!=='object'||!validRefs(p.base)||!validRefs(p.target??p.base)||!equal(base,p.target??p.base))return halt('mirror-halted.json','mirror_local_mismatch');
@@ -93,12 +111,14 @@ export async function runSlot({config,segment,now=Date.now(),installedCommit,fet
     unlinkSync(pending);
    }else if(!equal(base,remote))return halt('mirror-halted.json','mirror_remote_mismatch');
   }catch(e){return (e instanceof SyntaxError||/mismatch/.test(String(e)))?halt('mirror-halted.json','mirror_remote_mismatch'):failure();}
+  if(all&&completed(baseRoot,date,segment)){finish('complete');return {ok:true,stage:'complete',built:0,resumedFrom:'mirror'};}   // 前の起動で取り終えていて、送るだけ残っていた
   let built=0;
-  const actual=jst(clock.now());if(actual.date!==date||actual.minute<s.start||actual.minute>=s.cutoff)return {ok:false,stage:'missed_start_after_preparation',built};
+  const actual=jst(clock.now());if(actual.date!==date||late(actual.minute))return {ok:false,stage:'missed_start_after_preparation',built};
   // Persist exact pre-observation basis before generating any local data.
   p={date,segment,base,target:null,verified:{}};putNew(pending,JSON.stringify(p)+'\n');
-  const observe=()=>{const actual=jst(clock.now());if(actual.date!==date||actual.minute<s.start||actual.minute>=s.cutoff)throw Error('missed_start_after_preparation');built++;return {...liveDeps({fetch,clock}),...(config.all_races_from!==undefined&&date+'-'+segment>=config.all_races_from?{maxRaces:Infinity}:{})};};
-  const policy={mode:'offline-only',enabled:true,approvedDates:config.raceDays,genesisApproved:true,...policyBase,...(config.initialBases?{initialBases:config.initialBases}:{})};
+  const observe=()=>{const actual=jst(clock.now());if(actual.date!==date||late(actual.minute))throw Error('missed_start_after_preparation');if(all)putNew(join(control,name+'.reach-'+(reached+1)),'1\n');built++;return {...liveDeps({fetch,clock,full:all}),...(all?{maxRaces:Infinity,partial}:{})};};
+  const partial=all&&tries?leftover(control,date,segment):null;
+  const policy={mode:'offline-only',enabled:true,approvedDates:config.raceDays,genesisApproved:true,...(all?{startUntil}:{}),...policyBase,...(config.initialBases?{initialBases:config.initialBases}:{})};
   const seenNotify=event=>{if(event.event!=='started')notify(event);};
   const r=await runAutoSlot({control,policy,now,segment,commit:PIN,packageSha:PACKAGE_SHA,notify:seenNotify,observe});
   const root=rootNow();
@@ -108,8 +128,22 @@ export async function runSlot({config,segment,now=Date.now(),installedCommit,fet
   if(r.stage==='halted'&&r.reason_class==='inconsistent')return {...r,built};
   const m=syncPending({root,config,git,p,pending,remote:base});
   if(!m.ok){if(m.inconsistent)return {...halt('mirror-halted.json','mirror_remote_mismatch'),mirror:m,built};notify(sig('stopped','transient'));return {...r,built,ok:false,stage:'mirror_failed',mirror:m};}
-  unlinkSync(pending);return {...r,built,mirror:m};
+  unlinkSync(pending);if(r.ok||['refused_saved','held_same_day'].includes(r.stage))finish(r.ok?'complete':'refused');return {...r,built,mirror:m};
  }finally{release();}
+}
+function completed(root,date,segment){try{const c=read(join(root,'state',runOf(date,segment),'complete.json'));return c.stage==='complete'&&c.privateReadback===true&&c.publicReadback===true?c:null;}catch{return null;}}
+// 途中で止まった起動が残した、この回の記録。書きかけの最後の行は捨てる。一番長く残っている物を使う
+function leftover(control,date,segment){
+ const log=join(control,'roots.log'),run=runOf(date,segment),roots=[read(join(control,'current.json')).root,...(existsSync(log)?readFileSync(log,'utf8').split('\n').filter(Boolean):[])];
+ let best=null;
+ for(const root of new Set(roots)){
+  const p=join(root,'engine','runs','trial',date,'seg'+segment,run,'ledger.jsonl');if(!existsSync(p))continue;
+  const b=readFileSync(p),kept=b.subarray(0,b.lastIndexOf(10)+1);let mine;
+  try{mine=kept.toString('utf8').split('\n').filter(Boolean).map(l=>JSON.parse(l)).filter(r=>r.run_id===run);}catch{continue;}
+  if(mine[0]?.type!=='roster_snapshot'||mine.some(r=>['access_denied','roster_failed'].includes(r.type)))continue;
+  if(!best||kept.length>best.length)best=kept;
+ }
+ return best;
 }
 function syncPending({root,config,git,p,pending,remote}){
  for(const side of ['private','public']){

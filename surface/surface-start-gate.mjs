@@ -33,7 +33,7 @@ export function admission({now,segment,policy,commit,packageSha,hold,active,clai
  if(claim)return 'duplicate';
  const slot=SLOTS[segment];
  if(t.minute<slot.start)return 'early';
- if(t.minute>=slot.cutoff)return 'missed_start';
+ if(t.minute>=(policy.startUntil??slot.cutoff))return 'missed_start';   // 全レースの回は、遅れて始めても残りを取る
  return 'offline_only_allowed'; // NEVER authorizes live access.
 }
 // Planning only; actual atomic persistence and clock reliability remain untested.
