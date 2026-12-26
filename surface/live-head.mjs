@@ -16,7 +16,8 @@ const putState=(file,o)=>{const f=openSync(file,'w');try{const b=Buffer.from(JSO
 const readState=file=>{try{const o=JSON.parse(readFileSync(file,'utf8'));return ['starting','git','idle','ended'].includes(o.state)&&Number.isSafeInteger(o.child)&&o.child>1&&(o.state!=='git'||(Number.isSafeInteger(o.git)&&o.git>1))?o:null;}catch{return null;}};
 const alone=pid=>{try{process.kill(pid,0);return false;}catch(e){return e.code==='ESRCH';}};
 export const quiet=file=>{const o=readState(file);return !!o&&(o.state==='ended'||(alone(o.child)&&(o.state==='idle'||(o.state==='git'&&gone(o.git)))));};
-const gone=pid=>{try{process.kill(win32?pid:-pid,0);return false;}catch(e){return e.code==='ESRCH';}},id=x=>exact({seq:x.seq,run_id:x.run_id,hash:'0'.repeat(64)});
+// 組の全員が、もう動かない抜け殻（ゾンビ）だけなら、消えたとみなす（Linux）。調べられなければ、残っている扱い
+const gone=pid=>{try{process.kill(win32?pid:-pid,0);}catch(e){return e.code==='ESRCH';}if(win32)return false;const r=spawnSync('ps',['-eo','pgid=,stat='],{encoding:'utf8',timeout:3000});if(r.status!==0)return false;const m=r.stdout.trim().split('\n').map(l=>l.trim().split(/\s+/)).filter(([g])=>g===String(pid));return m.every(([,st])=>st?.startsWith('Z'));},id=x=>exact({seq:x.seq,run_id:x.run_id,hash:'0'.repeat(64)});
 export function startLive({url,env=process.env,log,now=()=>Date.now(),gitMs=GIT_MS}){
  let child=null,started=false,ending=false,flying=null,waiting=null,idle=[],logFailed=0,bad=false,safe=false,confirmed=true;const state=log+'.state';
  const runs=new Map();   // run_id ごとに {seq:最後に試した, open:[届いたか分からない先端], blocked, last:結果待ちの先端}
@@ -66,13 +67,15 @@ if(process.send&&process.argv[1]===fileURLToPath(import.meta.url)){
  // 親が残した印が、自分を作るための物でなければ、何もせずに終わる
  try{const o=JSON.parse(readFileSync(state,'utf8'));if(o.state!=='forking'||o.token!==token)process.exit(1);}catch{process.exit(1);}mark('idle');
  let running=null,prev=null,ending=false,base=null,doubt=null,checked=false;
- const git=(...a)=>new Promise((ok,ng)=>{
-  if(ending)return ng(Object.assign(Error('ending'),{timed:true}));try{if(prev&&!gone(prev))throw Error('left');mark('starting');}catch{return ng(Object.assign(Error('mark'),{timed:false}));}let out='',err='',timed=false;
+ // git の組（呼んだ子も）が残っていれば終わらせ、消えるまで見届ける。消えなければ true
+ const left=async pid=>{for(let i=0;i<25;i++){if(gone(pid))return false;killTree(pid);await new Promise(f=>setTimeout(f,80));}return true;};
+ const git=async(...a)=>{if(prev&&await left(prev))throw Object.assign(Error('left'),{timed:false});return new Promise((ok,ng)=>{
+  if(ending)return ng(Object.assign(Error('ending'),{timed:true}));try{mark('starting');}catch{return ng(Object.assign(Error('mark'),{timed:false}));}let out='',err='',timed=false;
   const p=spawn('git',['-c','core.autocrlf=false','-c','user.name=vh-live','-c','user.email=vh-live@invalid','-c','commit.gpgsign=false','-c','gc.auto=0','-c','maintenance.auto=false',...a],{windowsHide:true,detached:!win,stdio:['ignore','pipe','pipe']});running=p;if(p.pid){prev=p.pid;mark('git',p.pid);}
   const t=setTimeout(()=>{timed=true;killTree(p.pid);},gitMs);p.stdout.on('data',x=>out+=x);p.stderr.on('data',x=>err+=x);
   const end=c=>{clearTimeout(t);running=null;if(!ending&&gone(p.pid))mark('idle');c===0?ok(out.trim()):ng(Object.assign(Error('git_failed'),{timed:timed||c===null,net:timed||c===null||/Could not resolve|Connection (timed out|reset|refused)|Network is unreachable|early EOF|unexpected disconnect/i.test(err),remote:/\[remote rejected\]/.test(out+err)&&/internal server error/i.test(out+err)&&!/permission|denied|protected|not allowed|403|429|lock|expected|fast-forward|stale/i.test(out+err)}));};
   p.on('error',()=>end(-1));p.on('close',end);
- });
+ });};
  const inRepo=(...a)=>git('-C',repo,...a),far=async()=>(await inRepo('ls-remote','--exit-code',url,'refs/heads/'+LIVE_BRANCH)).split('\t')[0];
  const lines=()=>{const p=join(repo,FILE);return existsSync(p)?readFileSync(p,'utf8').trim().split('\n').filter(Boolean).map(l=>JSON.parse(l)):[];};
  async function one(h,pending){
@@ -94,7 +97,7 @@ if(process.send&&process.argv[1]===fileURLToPath(import.meta.url)){
   }
  }
  // git を（呼んだ ssh なども含めて）終わらせ、終わったのを見届けてから、そう伝えて終わる
- const finish=async()=>{if(ending)return;ending=true;const p=running;if(p){const over=new Promise(f=>p.once('close',()=>f(true)));killTree(p.pid);if(!await Promise.race([over,new Promise(f=>setTimeout(()=>f(false),4000))])||(!win&&!gone(p.pid)))process.exit(1);}
+ const finish=async()=>{if(ending)return;ending=true;const p=running?.pid??prev;if(p&&await left(p))process.exit(1);   // 消えたと確かめられなければ、ended を書かずに終わる
   try{rmSync(dir,{recursive:true,force:true,maxRetries:5,retryDelay:100});}catch{}mark('ended');process.exit(0);};
  process.on('message',m=>{if(m?.end)finish();else if(exact(m?.h)&&Array.isArray(m.pending)&&m.pending.every(exact))one(m.h,m.pending);});process.on('disconnect',finish);
 }
