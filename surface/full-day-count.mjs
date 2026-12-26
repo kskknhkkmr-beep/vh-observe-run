@@ -1,22 +1,21 @@
-// Kuro (2026-12-26): その回で「対象のうち何レース取れたか」を数えるだけ。読むだけで、何も書かず、通信もしない。
+// Kuro (2026-12-26): 全レース試運転用の手元の集計。その回の対象のうち何レースが4枠とも取れたかと、欠けた理由を出す。
+// 読むだけで、何も書かず、通信もしない。自動の知らせではない。数え方は counts.mjs（枠ごと。まったく同じ記録は1回、発走変更は最後の版だけ）。
 //   node full-day-count.mjs 2026-12-27 2
-import {readFileSync} from 'node:fs';import {join} from 'node:path';import {pathToFileURL} from 'node:url';
-export function countRows(rows,run){
- const mine=rows.filter(r=>r.run_id===run),roster=mine.find(r=>r.type==='roster_snapshot');if(!roster)return {run,listed:null};
- const post=new Map(roster.body.races.map(r=>[r.race_id,r.post_time])),good=new Map(),empty=new Map(),failed=new Map(),add=(m,k)=>m.set(k,(m.get(k)??0)+1);
- for(const r of mine){
-  if(r.type==='schedule_version'&&post.has(r.body.race_id))post.set(r.body.race_id,r.body.post_time);
-  if(r.type==='odds_snapshot')add(r.body.odds_count>0?good:empty,r.body.race_id);
-  if(r.type==='fetch_failed')add(failed,r.body.race_id);
- }
- const denied=mine.some(r=>r.type==='access_denied'),missing=[];
- for(const [id,t] of post){const n=good.get(id)??0;if(n>=4)continue;
-  missing.push({race_id:id,got:n,reason:denied?'refused':failed.has(id)?'fetch_failed':empty.has(id)?'empty_odds':Date.parse(t)-360000<Date.parse(roster.body.captured_at)?'started_late':[...post].some(([k,v])=>k!==id&&v===t)?'same_post_time':'unknown'});}
- return {run,listed:post.size,complete:post.size-missing.length,missing};
+import {readFileSync,existsSync,realpathSync} from 'node:fs';import {join} from 'node:path';import {pathToFileURL} from 'node:url';
+import {analyze,runDir,realDate,OFFSETS} from './counts.mjs';
+export function countDay({ledger,head,date,segment}){
+ const detail=[],r=analyze({ledger,head,date,segment,detail}),out={date,segment,status:r.status,reason:r.reason};
+ // 壊れている・つじつまが合わない時は、数を出さず「不明」にする
+ if(r.races===null)return {...out,listed:null,complete:null,missing:null};
+ const run=`trial-${date.replaceAll('-','')}${segment}-1`,roster=ledger.split('\n').filter(Boolean).map(l=>JSON.parse(l)).find(x=>x.run_id===run&&x.type==='roster_snapshot'),began=Date.parse(roster.body.captured_at);
+ const missing=detail.filter(d=>d.got<OFFSETS.length).map(d=>({race_id:d.race_id,got:d.got,reason:r.status==='denied'?'refused':d.failed?'fetch_failed':d.empty?'empty_odds':d.post-OFFSETS[0]*1000<began?'started_late':detail.some(o=>o!==d&&o.post===d.post)?'same_post_time':'unknown'}));
+ return {...out,listed:detail.length,complete:detail.length-missing.length,missing};
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
- const [,,date,seg]=process.argv;if(!/^\d{4}-\d{2}-\d{2}$/.test(date??'')||!['1','2'].includes(seg))throw Error('usage: <date> <1|2>');
- const {control}=JSON.parse(readFileSync(new URL('./surface-config.json',import.meta.url),'utf8')),{root}=JSON.parse(readFileSync(join(control,'current.json'),'utf8')),run='trial-'+date.replaceAll('-','')+seg+'-1';
- const rows=readFileSync(join(root,'engine','runs','trial',date,'seg'+seg,run,'ledger.jsonl'),'utf8').split('\n').filter(Boolean).flatMap(l=>{try{return [JSON.parse(l)];}catch{return [];}});
- console.log(JSON.stringify(countRows(rows,run)));
+ const [,,date,seg]=process.argv,segment=Number(seg);if(!realDate(date)||![1,2].includes(segment))throw Error('usage: <date> <1|2>');
+ const {control}=JSON.parse(readFileSync(new URL('./surface-config.json',import.meta.url),'utf8')),log=join(control,'roots.log');
+ const roots=[JSON.parse(readFileSync(join(control,'current.json'),'utf8')).root,...(existsSync(log)?readFileSync(log,'utf8').split('\n').filter(Boolean):[])].filter(existsSync).map(r=>realpathSync(r));
+ const dirs=[...new Set(roots)].map(r=>runDir(r,date,segment)).filter(existsSync),text=p=>existsSync(p)?readFileSync(p,'utf8'):'';
+ const found=[...new Map(dirs.map(d=>{const c={ledger:text(join(d,'ledger.jsonl')),head:text(join(d,'head.json'))};return [JSON.stringify(c),c];})).values()];
+ console.log(JSON.stringify(found.length===1?countDay({...found[0],date,segment}):{date,segment,status:'incomplete',reason:found.length?'conflict':'not_started',listed:null,complete:null,missing:null}));
 }

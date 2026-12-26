@@ -1,7 +1,7 @@
 // Kuro (2026-12-26): 実際の番組表3日分で、朝と昼の2回だけで全レースが取れることを確かめる（通信なし）
-import test from 'node:test';import assert from 'node:assert/strict';import {spawnSync} from 'node:child_process';
+import {canon,sha256} from './engine/adapter/src/canon.mjs';import test from 'node:test';import assert from 'node:assert/strict';import {spawnSync} from 'node:child_process';
 import {mkdtempSync,mkdirSync,writeFileSync,readFileSync} from 'node:fs';import {join} from 'node:path';import {tmpdir} from 'node:os';
-import {countRows} from './full-day-count.mjs';import {runSlot,loadConfig} from './surface-run.mjs';import {TARGETS} from './remote-wire.mjs';import {initControl} from './auto-resume.mjs';import {DAYS,races,site} from './full-day-fixture.mjs';
+import {countDay} from './full-day-count.mjs';import {runSlot,loadConfig} from './surface-run.mjs';import {TARGETS} from './remote-wire.mjs';import {initControl} from './auto-resume.mjs';import {DAYS,races,site} from './full-day-fixture.mjs';
 const E={...process.env,GIT_AUTHOR_NAME:'t',GIT_AUTHOR_EMAIL:'t@t',GIT_COMMITTER_NAME:'t',GIT_COMMITTER_EMAIL:'t@t'},C='a'.repeat(40);
 const g=(cwd,a)=>{const r=spawnSync('git',a,{cwd,encoding:'utf8',env:E,maxBuffer:1<<26});if(r.status!==0)throw Error(a.join(' ')+r.stderr);return r.stdout;};
 const J=n=>new Date(n+9*3600e3).toISOString().slice(11,19);
@@ -14,11 +14,12 @@ function world(raceDays,more){
   let n=Date.parse(day+'T'+(segment===1?'09:20:20':'11:50:50')+'+09:00'),calls=0;const events=[],base=site(races(day,extra),{latency,tick:x=>{n+=x;}});
   const fetch=async u=>{if(++calls===failAt)throw Error('net');return calls>denyAfter?{status:403,ok:false}:base(u);};
   const r=await runSlot({config,segment,now:n,installedCommit:C,fetch,notify:e=>events.push(e.event),git:(s,c,a)=>g(c,a),clock:{now:()=>n,sleepUntil:async t=>{n=Math.max(n,t);}}});
+  const tally=(date,s)=>{const f=x=>spawnSync('git',['-C',remotes.private.url,'show',`main:fixtures/trial/${date}/seg${s}/trial-${date.replaceAll('-','')}${s}-1/${x}`],{encoding:'utf8',maxBuffer:1<<26}).stdout,ledger=f('ledger.jsonl'),head=f('head.json');return {ledger,head,count:countDay({ledger,head,date,segment:s})};};
   const pub=g(remotes.public.url,['show','vh-trial-head:heads-trial.jsonl']).split('\n').filter(Boolean).map(JSON.parse);
   const p=`fixtures/trial/${day}/seg${segment}/trial-${day.replaceAll('-','')}${segment}-1/ledger.jsonl`;
   const rows=spawnSync('git',['-C',remotes.private.url,'show','main:'+p],{encoding:'utf8',maxBuffer:1<<26}).stdout.split('\n').filter(Boolean).map(JSON.parse),per={};
   for(const x of rows)if(x.type==='odds_snapshot'&&x.run_id===`trial-${day.replaceAll('-','')}${segment}-1`)per[x.body.race_id]=(per[x.body.race_id]??0)+1;
-  return {r,end:J(n),per,events,calls,pub,count:countRows(rows,`trial-${day.replaceAll('-','')}${segment}-1`)};
+  return {r,end:J(n),per,events,calls,pub,...tally(day,segment)};
  }};
 }
 for(const latency of [800,9000])for(const day of Object.keys(DAYS))test(`全レース：${day}（通信${latency}ms）は、朝と昼で全レース4回ずつ取れ、時間もぶつからない`,async()=>{
@@ -53,4 +54,18 @@ test('分け目：11:55発走までは朝、12:00発走は昼で取れる。11:5
 test('全部取れた回は欠けなし。通信の失敗も理由つきで出る',async()=>{
  const d='2026-12-27',w=world([d],{all_races_from:d+'-1'}),a=await w.run(d,1);assert.deepEqual([a.count.listed,a.count.complete,a.count.missing],[10,10,[]]);
  const b=await w.run(d,2,{failAt:30});assert.equal(b.r.ok,true);assert.equal(b.count.listed-b.count.complete,b.count.missing.length);assert.ok(b.count.missing.every(m=>m.reason==='fetch_failed'));
+});
+const rechain=rows=>{let prev='0'.repeat(64);const out=rows.map((r,i)=>{const x={...r,seq:i,prev_hash:prev};x.hash=sha256(canon({seq:x.seq,prev_hash:x.prev_hash,type:x.type,recorded_at:x.recorded_at,run_id:x.run_id,body:x.body}));prev=x.hash;return x;});const t=out.at(-1);return {ledger:out.map(x=>JSON.stringify(x)+'\n').join(''),head:JSON.stringify({seq:t.seq,hash:t.hash,run_id:t.run_id})};};
+test('ジンの指摘：同じ記録が4回重なっても、取れたのは1枠。壊れた記録は数を出さず不明',async()=>{
+ const d='2026-12-27',w=world([d]),a=await w.run(d,1),rows=a.ledger.trim().split('\n').map(JSON.parse),first=rows.find(r=>r.type==='odds_snapshot'),c=x=>countDay({...x,date:d,segment:1});
+ assert.deepEqual([a.count.listed,a.count.complete,a.count.status],[1,1,'ok']);
+ const dup=c(rechain([...rows.filter(r=>r.type!=='odds_snapshot'),first,first,first,first]));assert.deepEqual([dup.listed,dup.complete,dup.missing[0].got],[1,0,1]);
+ assert.equal(c(rechain([...rows,first])).complete,1);
+ const changed=structuredClone(first);changed.body.odds_count=99;assert.deepEqual([c(rechain([...rows,changed])).status,c(rechain([...rows,changed])).complete],['incomplete',null]);
+ assert.equal(c({ledger:a.ledger+a.ledger.split('\n').at(-2)+'\n',head:a.head}).listed,null);assert.equal(c({ledger:a.ledger,head:'{}'}).status,'incomplete');
+});
+test('発走時刻が変わったら、最後の時刻の4枠だけを数える',async()=>{
+ const d='2026-12-27',w=world([d]);const a=await w.run(d,1),rows=a.ledger.trim().split('\n').map(JSON.parse),v=rows.find(r=>r.type==='schedule_version'),id=v.body.race_id;
+ const later=structuredClone(v);later.body.version=2;later.body.post_time=new Date(Date.parse(v.body.post_time)+600000).toISOString();later.body.observed_at=new Date(Date.parse(rows.at(-1).recorded_at)+1000).toISOString();
+ const x=countDay({...rechain([...rows,later]),date:d,segment:1});assert.deepEqual([x.listed,x.complete,x.missing[0].race_id,x.missing[0].got],[1,0,id,0]);
 });
