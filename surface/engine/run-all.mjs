@@ -68,6 +68,7 @@ export async function runSegment({ config, segmentId, date, transport, clock, ou
     if (job.version !== cur) continue;            // 旧版の予定は捨てる
     if (tooLate(job, clock.now())) continue;      // 順番待ちの短い遅れだけ許す。過ぎた予定は取りに行かない（後付け禁止）
     await clock.sleepUntil(job.at);
+    if (tooLate(job, clock.now())) continue;      // 起きるのが遅れた時も、過ぎた枠は取りに行かない
     if (job.kind === "recheck") {
       let latest;
       try { latest = await transport.getPostTime(job.race.race_id); }

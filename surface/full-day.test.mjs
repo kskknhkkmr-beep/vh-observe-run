@@ -10,10 +10,10 @@ function world(raceDays,more){
  for(const [s,b,f] of [['private','main','README.md'],['public','vh-trial-head','heads-trial.jsonl']]){const w=join(rem,s),bare=join(rem,s+'.git');g(rem,['init','-q','-b',b,w]);writeFileSync(join(w,f),s==='public'?'':'x');g(w,['add','.']);g(w,['commit','-qm','i']);g(rem,['clone','-q','--bare',w,bare]);remotes[s]={url:bare,branch:b};bases[s]=g(bare,['rev-parse','refs/heads/'+b]).trim();}
  const root=mkdtempSync(join(tmpdir(),'vh-connection-fixture-surface-'));for(const s of ['private','public']){const d=join(root,s+'.git');g(root,['clone','-q','--bare','--single-branch','--branch',remotes[s].branch,remotes[s].url,d]);if(s==='public'){g(d,['update-ref','refs/heads/main','refs/heads/vh-trial-head']);g(d,['symbolic-ref','HEAD','refs/heads/main']);}}
  initControl(control,root);const config={control,expectedCommit:C,raceDays,remotes,initialBases:bases,...more};
- return {config,async run(day,segment,{latency=800,denyAfter=Infinity,extra={},failAt=0,move=null}={}){
+ return {config,async run(day,segment,{latency=800,denyAfter=Infinity,extra={},failAt=0,move=null,oversleep=null}={}){
   let n=Date.parse(day+'T'+(segment===1?'09:20:20':'11:50:50')+'+09:00'),calls=0;const events=[],base=site(races(day,extra),{latency,tick:x=>{n+=x;},change:id=>move&&id===move.id&&J(n)>=move.after?move.to:null});
   const fetch=async u=>{if(++calls===failAt)throw Error('net');return calls>denyAfter?{status:403,ok:false}:base(u);};
-  const r=await runSlot({config,segment,now:n,installedCommit:C,fetch,notify:e=>events.push(e.event),git:(s,c,a)=>g(c,a),clock:{now:()=>n,sleepUntil:async t=>{n=Math.max(n,t);}}});
+  const r=await runSlot({config,segment,now:n,installedCommit:C,fetch,notify:e=>events.push(e.event),git:(s,c,a)=>g(c,a),clock:{now:()=>n,sleepUntil:async t=>{n=Math.max(n,t);if(oversleep&&J(t)===oversleep.at)n=t+oversleep.ms;}}});
   const tally=(date,s)=>{const f=x=>spawnSync('git',['-C',remotes.private.url,'show',`main:fixtures/trial/${date}/seg${s}/trial-${date.replaceAll('-','')}${s}-1/${x}`],{encoding:'utf8',maxBuffer:1<<26}).stdout,ledger=f('ledger.jsonl'),head=f('head.json');return {ledger,head,count:countDay({ledger,head,date,segment:s})};};
   const pub=g(remotes.public.url,['show','vh-trial-head:heads-trial.jsonl']).split('\n').filter(Boolean).map(JSON.parse);
   const p=`fixtures/trial/${day}/seg${segment}/trial-${day.replaceAll('-','')}${segment}-1/ledger.jsonl`;
@@ -61,7 +61,7 @@ test('発走時刻が変わって別のレースと同じ時刻になっても�
 test('写しは、封印した元の版と決めた所だけが違う',()=>{
  const f=p=>readFileSync(new URL(p,import.meta.url),'utf8').split('\n').map(l=>l.replace('./adapter/src/','./')),a=f('./engine/adapter/src/run.mjs'),b=f('./engine/run-all.mjs');
  const onlyA=a.filter(l=>!b.includes(l)),onlyB=b.filter(l=>!a.includes(l));
- assert.equal(onlyA.length,1);assert.match(onlyA[0],/if \(job\.at < clock\.now\(\)\) continue/);assert.equal(onlyB.length,6);
+ assert.equal(onlyA.length,1);assert.match(onlyA[0],/if \(job\.at < clock\.now\(\)\) continue/);assert.equal(onlyB.length,7);
 });
 test('分け目：11:55発走までは朝、12:00発走は昼で取れる。11:56発走は間に合わず、理由が出る',async()=>{
  const d='2026-12-27',extra={'202607050101':'11:55','202607050102':'11:56','202607050103':'12:00'},w=world([d],{all_races_from:d+'-1'}),a=await w.run(d,1,{extra}),b=await w.run(d,2,{extra});
@@ -84,4 +84,9 @@ test('発走時刻が変わったら、最後の時刻の4枠だけを数える'
  const d='2026-12-27',w=world([d]);const a=await w.run(d,1),rows=a.ledger.trim().split('\n').map(JSON.parse),v=rows.find(r=>r.type==='schedule_version'),id=v.body.race_id;
  const later=structuredClone(v);later.body.version=2;later.body.post_time=new Date(Date.parse(v.body.post_time)+600000).toISOString();later.body.observed_at=new Date(Date.parse(rows.at(-1).recorded_at)+1000).toISOString();
  const x=countDay({...rechain([...rows,later]),date:d,segment:1});assert.deepEqual([x.listed,x.complete,x.missing[0].race_id,x.missing[0].got],[1,0,id,0]);
+});
+test('起きるのが遅れても、発走5分前ちょうど・それより後には取りに行かない',async()=>{
+ const d='2026-12-27',id='202606050109',near=async ms=>{const w=world([d],{all_races_from:d+'-2'}),b=await w.run(d,2,{latency:300,oversleep:{at:'14:09:45',ms}});assert.equal(b.r.ok,true);
+  const left=b.ledger.trim().split('\n').map(JSON.parse).filter(r=>r.type==='odds_snapshot'&&r.body.race_id===id).map(r=>Date.parse(r.body.post_time)-Date.parse(r.body.fetch_started_at));assert.ok(left.every(x=>x>300000),String(left));return left.length;};
+ assert.equal(await near(0),4);assert.equal(await near(12000),4);assert.equal(await near(12001),3);assert.equal(await near(15000),3);assert.equal(await near(16000),3);assert.equal(await near(600000),3);
 });
