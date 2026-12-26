@@ -170,11 +170,13 @@ export async function runSlot({config,segment,now=Date.now(),installedCommit,fet
 function moveStore(control,dir){
  const old=Object.fromEntries(['TEMP','TMP','TMPDIR'].map(k=>[k,process.env[k]])),back=()=>{for(const [k,v] of Object.entries(old))if(v===undefined)delete process.env[k];else process.env[k]=v;};
  try{
-  mkdirSync(dir,{recursive:true});const store=realpathSync(dir),cur=join(control,'current.json'),was=read(cur).root,use=to=>{appendFileSync(join(control,'roots.log'),to+'\n');replace(cur,{root:to});};
-  if(!existsSync(was)){
-   // 元が消えていて、前に写した物が1つだけ残っている時。中身が正しいかは、この後の送り先との照合で必ず確かめる（合わなければ完全停止）
-   const left=readdirSync(store).filter(n=>n===basename(was)||n.startsWith(basename(was)+'-copy'));if(left.length!==1)throw Error('store_lost');use(join(store,left[0]));
-  }else if(dirname(realpathSync(was))!==store){
+  mkdirSync(dir,{recursive:true});const store=realpathSync(dir),flat=x=>x.replaceAll('\\','/').toLowerCase().replace(/\/+$/,''),ctl=flat(realpathSync(control));
+  // 実際の場所が、書かれた場所と同じで、管理用のフォルダと重ならない時だけ使う（リンクやジャンクションは使わない）
+  if(flat(store)!==flat(dir)||ctl===flat(store)||ctl.startsWith(flat(store)+'/')||flat(store).startsWith(ctl+'/'))throw Error('store_not_plain');
+  const cur=join(control,'current.json'),was=read(cur).root,use=to=>{appendFileSync(join(control,'roots.log'),to+'\n');replace(cur,{root:to});};
+  // 元が消えている時は、残った写しを推測で使わない。そのまま進み、送り先との照合ができずに止まって知らせる
+  if(!existsSync(was))throw Error('store_lost');
+  if(dirname(realpathSync(was))!==store){
    const root=realpathSync(was),same=fingerprint(root);let to=null;
    // 前に写し終えた直後で止まっていたら、中身が同じ時だけそれを使う。違えば触らず、別の名前で写し直す
    const names=[basename(root),...Array.from({length:3},(_,i)=>basename(root)+'-copy'+(i+2))];

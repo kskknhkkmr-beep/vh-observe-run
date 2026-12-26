@@ -105,5 +105,5 @@ test('設定：置き場所は、正しい形の場所だけを受け付ける',
 test('置き場所が、鍵・設定・知らせの箱・プログラムの場所と重なる設定は受け付けない',()=>{
  const base={control:'C:\\vh\\control',outbox:'C:\\vh\\outbox',expectedCommit:C,initialBases:{private:C,public:C},remotes:REMOTES},bad=v=>{try{validateInstallConfig({...base,store_dir:v});return false;}catch{return true;}};
  assert.equal(bad('C:\\vh\\store'),false);assert.equal(bad(undefined),false);
- for(const v of ['C:\\vh','C:\\vh\\control','C:/VH/Control/x','C:\\vh\\outbox','C:\\keys','C:\\keys\\private'])assert.equal(bad(v),true,v);
+ for(const v of ['C:\\vh','C:\\vh\\control','C:/VH/Control/x','C:\\vh\\outbox','C:\\keys','C:\\keys\\private','C:\\vh\\other\\..\\control','C:\\vh\\.\\control','vh\\store'])assert.equal(bad(v),true,v);
 });

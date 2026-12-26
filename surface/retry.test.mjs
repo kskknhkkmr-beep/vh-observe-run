@@ -1,6 +1,6 @@
 // Kuro (2026-12-26): わざと壊す試験。5分おきの起動を1回分まわし、強制終了・通信断・出遅れ・送信失敗・拒否を起こす（通信なし）
 import test from 'node:test';import assert from 'node:assert/strict';import {spawnSync} from 'node:child_process';
-import {mkdtempSync,mkdirSync,writeFileSync,readFileSync,existsSync,rmSync,readdirSync,cpSync,appendFileSync} from 'node:fs';import {join,dirname} from 'node:path';import {tmpdir} from 'node:os';import {fileURLToPath} from 'node:url';
+import {mkdtempSync,mkdirSync,writeFileSync,readFileSync,existsSync,rmSync,readdirSync,cpSync,appendFileSync,symlinkSync} from 'node:fs';import {join,dirname} from 'node:path';import {tmpdir} from 'node:os';import {fileURLToPath} from 'node:url';
 import {liveDeps} from './live-bridge.mjs';import {initControl} from './auto-resume.mjs';import {countDay} from './full-day-count.mjs';import {candidates,rosterParsers} from './full-roster.mjs';
 const E={...process.env,GIT_AUTHOR_NAME:'t',GIT_AUTHOR_EMAIL:'t@t',GIT_COMMITTER_NAME:'t',GIT_COMMITTER_EMAIL:'t@t'},CHILD=fileURLToPath(new URL('./retry-child.mjs',import.meta.url));
 const g=(cwd,a)=>{const r=spawnSync('git',a,{cwd,encoding:'utf8',env:E,maxBuffer:1<<27});if(r.status!==0)throw Error(a.join(' ')+r.stderr);return r.stdout;};
@@ -91,10 +91,10 @@ const halfway=({log=false,change=false,lost=false}={})=>{
 };
 for(const log of [false,true])test(`写した直後（roots.log ${log?'後':'前'}）に落ちていても、同じ中身ならその写しに切り替える`,()=>{const h=halfway({log});full2(h.x,14);assert.equal(cur(h.x),h.to);assert.equal(readdirSync(h.store).filter(n=>n.includes('copy')).length,0);});
 test('前の写しと中身が違う時は、触らずに別の名前で写し直す',()=>{const h=halfway({change:true});full2(h.x,14);assert.equal(cur(h.x),h.to+'-copy2');assert.ok(existsSync(join(h.to,'state','extra.json')));});
-test('元が消え、写しだけが残っていた時は、送り先と照合してから写しで動く',()=>{const h=halfway({lost:true});full2(h.x,14);assert.equal(cur(h.x),h.to);});
-test('元が消え、残った写しが送り先と合わない時は、取りに行かず完全停止して知らせる',()=>{
- const store=join(mkdtempSync(join(tmpdir(),'store-')),'s'),old=slot({segment:1,from:'09:20:20'}),was=cur(old),to=join(store,was.split('/').at(-1));mkdirSync(store);cpSync(was,to,{recursive:true});
- const c=g(join(to,'private.git'),['rev-parse','main^']).trim();g(join(to,'private.git'),['update-ref','refs/heads/main',c]);rmSync(was,{recursive:true,force:true});
- const x=slot({keep:old,store});assert.equal(x.fetches.length,0);assert.equal(x.halted,true);assert.ok(x.events.includes('halted/inconsistent'),String(x.events));
+test('元が消えて写しだけが残っていた時は、推測で使わない。通信0回で止まり、知らせる。写しには触らない',()=>{const h=halfway({lost:true});assert.equal(h.x.fetches.length,0,JSON.stringify(h.x.ends));assert.ok(h.x.events.some(e=>/^(stopped|halted)/.test(e)),String(h.x.events));assert.notEqual(cur(h.x),h.to);assert.ok(existsSync(join(h.to,'private.git')));});
+test('置き場所がリンクだったり、管理用のフォルダと重なる時は、写さずに今までの場所で全部取る',()=>{
+ const base=mkdtempSync(join(tmpdir(),'store-')),real=join(base,'real');mkdirSync(real);symlinkSync(real,join(base,'link'));
+ const a=slot({store:join(base,'link')});full(a,14);assert.equal(readdirSync(real).length,0);
+ const old=slot({segment:1,from:'09:20:20'}),b=slot({keep:old,store:join(old.control,'store')});full2(b,14);assert.equal(dirname(cur(b)),tmpdir());
 });
 test('写しの途中の残りが3つあれば、もう増やさず、今までの場所で全部取る',()=>{const store=join(mkdtempSync(join(tmpdir(),'store-')),'s');for(const n of [1,2,3])mkdirSync(join(store,'copying-'+n),{recursive:true});const x=slot({store});full(x,14);assert.equal(readdirSync(store).length,3);});
