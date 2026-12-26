@@ -10,6 +10,8 @@ import {parseRaceList,parseShutuba,readPostTime} from './engine/adapter/src/sour
 const MEETINGS=JSON.parse(readFileSync(new URL('./meetings.json',import.meta.url),'utf8'));
 const denied=e=>e?.code==='ACCESS_DENIED',fail=()=>Object.assign(Error('ROSTER_INCOMPLETE'),{code:'FETCH_FAILED'});
 const WAITS=[0,5000,20000];
+// 一部のレースだけ読めない時は、合わせて約3分半ねばる（朝も昼も、最初のレースの準備までに終わる長さ）
+const PAGE_WAITS=[0,5000,20000,60000,120000];
 export function candidates(date,venue){
  const [y,m,d]=date.split('-').map(Number),odd=new Date(Date.UTC(y,m-1,d)).getUTCDay()===6?1:0;
  const days=Array.from({length:12},(_,i)=>i+1).sort((a,b)=>(a%2===odd?0:1)-(b%2===odd?0:1)||a-b),out=[];
@@ -35,7 +37,7 @@ export function rosterParsers({sleep,mode={skipRoster:false},meetings=MEETINGS})
   }
   for(const p of prefixes)for(let r=1;r<=12;r++)ids.push(p+String(r).padStart(2,'0'));
   const races=[];let left=ids;
-  for(const wait of WAITS){                              // 読めなかった分だけ、少し置いて読み直す
+  for(const wait of PAGE_WAITS){                              // 読めなかった分だけ、少し置いて読み直す
    if(!left.length)break;if(wait)await sleep(wait);const again=[];
    for(const id of left){const html=await page(id),r=html===null?null:parseShutuba(html,id,date);
     if(r&&r.post_time&&!r.entries_pending)races.push({race_id:r.race_id,post_time:r.post_time,horses:r.horses});else again.push(id);}
