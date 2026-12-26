@@ -124,6 +124,10 @@ test('発走前の証拠：GitHubの受付時刻（模擬）で照合する。�
  assert.equal(chk([...rec(5000),{...rec(5000)[0],activity_type:'force_push'}]).reason,'branch_rewritten');
  {const r=rec(5000);[r[2].after,r[3].after]=[r[3].after,r[2].after];assert.equal(chk(r).ok,false);}        // 受付とコミットの付け替え
  assert.equal(chk(rec(5000),ledger,m,'x').ok,false);
+ assert.equal(chk(rec(5000).slice(1)).reason,'receipt_gap');                                            // 受付記録の前の方の抜け
+ // 後から同じ版を作り直す・締切を過ぎてから発走を遅らせる
+ const re=rows=>{let p='0'.repeat(64);return rows.map((r,i)=>{const x={seq:i,prev_hash:p,type:r.type,recorded_at:r.recorded_at,run_id:r.run_id,body:r.body};p=sha256(canon(x));return {...x,hash:p};});};
+ {const v=ledger.find(r=>r.type==='schedule_version'),dup=re([...ledger,{...v,recorded_at:ledger.at(-1).recorded_at}]);assert.equal(chk(rec(5000),dup).reason,'schedule_conflict');}
  const small=hs.slice(0,3);{const k=mk(small.map((x,i)=>i===1?{...x,other:true}:x));assert.equal(chk(rec(5000,{},k),ledger,k).reason,'commit_content');}   // 別の物も足したコミット
  {const k=mk(hs.map(x=>({...x,h:{...x.h,hash:'0'.repeat(64)}})));assert.ok(chk(rec(5000,{},k),ledger,k).races.every(x=>x.proven===0));}                  // 中身が台帳と違う
  {const k=mk(hs.map(x=>({...x,h:{...x.h,run_id:'trial-202612271-1'}})));assert.ok(chk(rec(5000,{},k),ledger,k).races.every(x=>x.proven===0));}             // 別の回
