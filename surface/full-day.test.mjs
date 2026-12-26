@@ -109,16 +109,24 @@ test('置き場所が、鍵・設定・知らせの箱・プログラムの場�
 });
 test('発走前の証拠：GitHubの受付時刻（模擬）で照合する。送ってから5秒なら全レースの最後の1回まで証明、20秒なら最後の1回だけ間に合わない',async()=>{
  const d='2026-12-27',run='trial-202612272-1',extra={'202609050199':'14:15','202607050199':'14:15','202606050198':'14:16'},hs=[],w=world([d],{all_races_from:d+'-2'}),b=await w.run(d,2,{extra,live:(h,n)=>hs.push({h:{seq:h.seq,hash:h.hash,run_id:h.run_id},n})});
- assert.equal(b.count.complete,17);const ledger=b.ledger.trim().split('\n').map(l=>JSON.parse(l)),sha=i=>i.toString(16).padStart(40,'0'),heads=hs.map((x,i)=>({commit:sha(i),...x.h}));
- const runs=(ms,o={})=>hs.map((x,i)=>({after:sha(i),timestamp:new Date(x.n+ms).toISOString(),activity_type:'push',ref:'refs/heads/vh-live-head',...o})),chk=(r,h=heads,l=ledger,q=run)=>proofCheck({ledger:l,heads:h,receipts:r,run:q});
- const a=chk(runs(5000));assert.ok(a.ok&&a.races.length===17&&a.races.every(x=>x.latest_proven&&x.proven===4),JSON.stringify(a.races.filter(x=>!x.latest_proven)));
- const c=chk(runs(20000));assert.ok(c.races.every(x=>!x.latest_proven&&x.reason==='late_receipt'&&x.proven>=2));
- assert.ok(chk(runs(3600e3)).races.every(x=>x.proven===0));                                       // 終わってからの一括では証明にならない
- assert.ok(chk([]).races.every(x=>x.reason==='no_receipt'));                                        // 受付の記録が無い
- assert.ok(chk(runs(5000,{ref:'refs/heads/main'})).races.every(x=>x.proven===0));                     // 別の枝
- assert.ok(chk(runs(5000),heads.map(h=>({...h,run_id:'trial-202612271-1'}))).races.every(x=>x.proven===0));   // 別の回
- assert.ok(chk(runs(5000),heads.map(h=>({...h,hash:'0'.repeat(64)}))).races.every(x=>x.proven===0));         // 中身が違う
- assert.ok(chk(runs(-60000)).races.some(x=>x.reason==='clock_mismatch'));                           // 取る前に受け付けたことになる矛盾
- const bad=structuredClone(ledger);bad[5].body.odds_count=99;assert.equal(chk(runs(5000),heads,bad).ok,false);
+ assert.equal(b.count.complete,17);const ledger=b.ledger.trim().split('\n').map(l=>JSON.parse(l)),ref='refs/heads/vh-live-head';
+ // 本物の git に、先端ごとに1コミット積む
+ const mk=xs=>{const dir=mkdtempSync(join(tmpdir(),'vh-proof-')),g=(...a)=>{const r=spawnSync('git',['-C',dir,'-c','user.name=t','-c','user.email=t@t',...a],{encoding:'utf8'});assert.equal(r.status,0,r.stderr);return r.stdout.trim();};g('init','-q','-b','vh-live-head');writeFileSync(join(dir,'heads-live.jsonl'),'');g('add','.');g('commit','-qm','0');let p=g('rev-parse','HEAD');
+  const push=xs.map(x=>{writeFileSync(join(dir,'heads-live.jsonl'),JSON.stringify(x.h)+'\n',{flag:'a'});if(x.other)writeFileSync(join(dir,'x'),'1');g('add','.');g('commit','-qm','h');const o={before:p,after:g('rev-parse','HEAD'),n:x.n};p=o.after;return o;});return {dir,push,g};};
+ const m=mk(hs),rec=(ms,o={},k=m)=>k.push.map(({n,...x})=>({...x,timestamp:new Date(n+ms).toISOString().slice(0,19)+'Z',activity_type:'push',ref,...o})),chk=(r,l=ledger,k=m,q=run)=>proofCheck({ledger:l,repo:k.dir,receipts:r,run:q});
+ const a=chk(rec(5000));assert.ok(a.ok&&a.races.length===17&&a.races.every(x=>x.latest_proven&&x.proven===4),JSON.stringify(a));
+ const c=chk(rec(20000));assert.ok(c.races.every(x=>!x.latest_proven&&x.reason==='late_receipt'&&x.proven>=2));
+ assert.ok(chk(rec(3600e3)).races.every(x=>x.proven===0));                                            // 終わってからの一括では証明にならない
+ assert.ok(chk(rec(-60000)).races.every(x=>!x.latest_proven&&x.reason==='clock_mismatch'));            // 記録より前に受け付けた矛盾
+ assert.equal(chk([]).ok&&chk([]).races.some(x=>x.proven),false);                                      // 受付の記録が無い
+ assert.equal(chk(rec(5000).slice(0,-1)).reason,'receipt_gap');                                         // 受付記録の取り漏れ
+ assert.equal(chk(rec(5000).filter((_,i)=>i!==3)).reason,'receipt_gap');
+ assert.equal(chk([...rec(5000),{...rec(5000)[0],activity_type:'force_push'}]).reason,'branch_rewritten');
+ {const r=rec(5000);[r[2].after,r[3].after]=[r[3].after,r[2].after];assert.equal(chk(r).ok,false);}        // 受付とコミットの付け替え
+ assert.equal(chk(rec(5000),ledger,m,'x').ok,false);
+ const small=hs.slice(0,3);{const k=mk(small.map((x,i)=>i===1?{...x,other:true}:x));assert.equal(chk(rec(5000,{},k),ledger,k).reason,'commit_content');}   // 別の物も足したコミット
+ {const k=mk(hs.map(x=>({...x,h:{...x.h,hash:'0'.repeat(64)}})));assert.ok(chk(rec(5000,{},k),ledger,k).races.every(x=>x.proven===0));}                  // 中身が台帳と違う
+ {const k=mk(hs.map(x=>({...x,h:{...x.h,run_id:'trial-202612271-1'}})));assert.ok(chk(rec(5000,{},k),ledger,k).races.every(x=>x.proven===0));}             // 別の回
+ const bad=structuredClone(ledger);bad[5].body.odds_count=99;assert.equal(chk(rec(5000),bad).ok,false);
 });
 test('送る係が例外を出しても、取得は全部続く',async()=>{const d='2026-12-27',w=world([d],{all_races_from:d+'-2'}),b=await w.run(d,2,{live:()=>{throw Error('x');}});assert.equal(b.count.complete,14);});
