@@ -11,6 +11,8 @@ export function countDay({ledger,head,date,segment}){
  const missing=detail.filter(d=>d.got<OFFSETS.length).map(d=>({race_id:d.race_id,got:d.got,reason:r.status==='denied'?'refused':d.failed?'fetch_failed':d.empty?'empty_odds':d.post-OFFSETS[0]*1000<began?'started_late':detail.some(o=>o!==d&&o.post===d.post)?'same_post_time':again?'interrupted':'unknown'}));
  // 一覧で読めなかったレースも、対象に入れて欠けとして出す（朝か昼かは分からない）
  for(const race_id of unread)missing.push({race_id,got:0,reason:'roster_unread'});
+ // 一覧で読めなかったレースがあれば「正常」とは言わない
+ if(unread.length&&['ok','partial','no_race','none_got'].includes(out.status))Object.assign(out,{status:'incomplete',reason:'roster_unread'});
  return {...out,listed:detail.length+unread.length,complete:detail.length+unread.length-missing.length,missing};
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){

@@ -11,12 +11,12 @@ export function slot({day='2026-12-27',segment=2,meets=DEC,from='11:50:50',...o}
  const root=mkdtempSync(join(tmpdir(),'vh-connection-fixture-surface-'));for(const s of ['private','public']){const d=join(root,s+'.git');g(root,['clone','-q','--bare','--single-branch','--branch',remotes[s].branch,remotes[s].url,d]);if(s==='public'){g(d,['update-ref','refs/heads/main','refs/heads/vh-trial-head']);g(d,['symbolic-ref','HEAD','refs/heads/main']);}}
  initControl(control,root);
  const at=x=>Date.parse(day+'T'+x+'+09:00'),W={day,segment,meets,dir,log:join(dir,'log'),clock:join(dir,'clock'),...o,config:{control,expectedCommit:'a'.repeat(40),raceDays:[day],remotes,initialBases:bases,all_races_from:day+'-1'}};writeFileSync(W.log,'');
- const last=segment===1?at('11:40:20'):at('16:25:50');let busy=0,starts=0;
+ const last=o.until?at(o.until):segment===1?at('11:40:20'):at('16:25:50');let busy=0,starts=0;
  for(let t=at(from);t<=last;t+=300000){if(t<busy)continue;starts++;W.now=t;writeFileSync(W.clock,String(t));writeFileSync(join(dir,'w.json'),JSON.stringify(W));   // 動いている間の起動は無視される
   const r=spawnSync(process.execPath,['--no-warnings',CHILD,join(dir,'w.json')],{encoding:'utf8'});if(r.status!==0&&r.signal!=='SIGKILL')throw Error(r.stderr);busy=Number(readFileSync(W.clock,'utf8'));}
  const run=`trial-${day.replaceAll('-','')}${segment}-1`,f=x=>spawnSync('git',['-C',remotes.private.url,'show',`main:fixtures/trial/${day}/seg${segment}/${run}/${x}`],{encoding:'utf8',maxBuffer:1<<27}).stdout,ledger=f('ledger.jsonl');
  const log=readFileSync(W.log,'utf8').split('\n').filter(Boolean).map(l=>JSON.parse(l)),pub=g(remotes.public.url,['show','vh-trial-head:heads-trial.jsonl']).split('\n').filter(Boolean).map(l=>JSON.parse(l).run_id);
- return {count:ledger?countDay({ledger,head:f('head.json'),date:day,segment}):null,log,starts,pub,run,events:log.filter(x=>x.event).map(x=>x.event+'/'+x.reason),ends:log.filter(x=>'end' in x).map(x=>x.end),fetches:log.filter(x=>x.fetch),halted:existsSync(join(control,'halted.json'))||existsSync(join(control,'mirror-halted.json'))};
+ return {count:ledger?countDay({ledger,head:f('head.json'),date:day,segment}):null,log,starts,pub,run,events:log.filter(x=>x.event).map(x=>x.event+'/'+x.reason),ends:log.filter(x=>'end' in x).map(x=>x.end),fetches:log.filter(x=>x.fetch),control,halted:existsSync(join(control,'halted.json'))||existsSync(join(control,'mirror-halted.json'))};
 }
 const full=(x,n)=>{assert.deepEqual([x.count?.listed,x.count?.complete,x.count?.status,x.halted],[n,n,'ok',false],JSON.stringify([x.count,x.ends]));assert.deepEqual(x.pub,[x.run]);};
 test('何も起きない日：1回目で終わり、後の起動は通信せずにすぐ終わる',()=>{const x=slot();full(x,14);assert.ok(x.ends.slice(1).every(e=>e==='already_finished'));assert.equal(new Set(x.fetches.filter(f=>f.fetch==='odds').map(f=>f.t+f.id)).size,56);assert.deepEqual([...new Set(x.events)],['started/none']);});
@@ -29,8 +29,8 @@ test('始まりの一瞬だけつながらない：5分後にやり直して全�
 test('途中で10分つながらない：その間の分だけ欠けて、理由が出る',()=>{const x=slot({down:[['14:00:00','14:10:00']]});assert.equal(x.count.listed,14);assert.ok(x.count.missing.length>=1&&x.count.missing.length<=2&&x.count.missing.every(m=>m.reason==='fetch_failed'),JSON.stringify(x.count));});
 test('PCの準備が13:00まで遅れた：そこから残りを全部取り、取れなかった分は理由が出る',()=>{const x=slot({from:'13:00:50'});assert.equal(x.count.listed,14);assert.ok(x.count.missing.length>0&&x.count.missing.every(m=>m.reason==='started_late'),JSON.stringify(x.count));assert.ok(x.count.complete>=10);});
 test('一覧の読み取りが最初だけ失敗：読み直して、対象から消さない',()=>full(slot({blip:'11:51:10'}),14));
-test('1ページだけずっと読めない：黙って消さず、欠けとして出す',()=>{const x=slot({badPage:'202606050809'});assert.deepEqual([x.count.listed,x.count.complete],[14,13]);assert.deepEqual(x.count.missing,[{race_id:'202606050809',got:0,reason:'roster_unread'}]);});
-test('最後の送信の時だけつながらない：後の起動が、送るだけをやり直す',()=>{const x=slot({down:[['16:19:45.600','16:21:30']]});full(x,14);});
+test('1ページだけずっと読めない：黙って消さず、欠けとして出す',()=>{const x=slot({badPage:'202606050809'});assert.deepEqual([x.count.listed,x.count.complete],[14,13]);assert.deepEqual(x.count.missing,[{race_id:'202606050809',got:0,reason:'roster_unread'}]);assert.deepEqual([x.count.status,x.count.reason],['incomplete','roster_unread']);});
+test('最後の送信の時だけつながらない：後の起動が、送るだけをやり直す',()=>{const x=slot({downGit:[['16:19:00','16:21:30']]});full(x,14);assert.ok(x.ends.includes('mirror_failed')&&x.ends.at(-1)==='complete',String(x.ends));});
 for(const side of ['private','public'])test(`最後の送信（${side}）の瞬間に強制終了：後の起動が送り直す`,()=>full(slot({dieAt:side}),14));
 test('断られたら、その回はもう一度も通信しない。すぐ知らせる',()=>{const x=slot({deny:'14:00:00'});assert.equal(x.fetches.filter(f=>f.t>='14:00:00').length,1);assert.ok(x.events.includes('stopped/refused'));assert.ok(x.ends.slice(1).every(e=>['already_finished','held_same_day'].includes(e)),String(x.ends));});
 test('1/4（月曜・初日）の朝と昼：全レース見つかり、取れる',()=>{const a=slot({day:'2027-01-04',segment:1,meets:JAN,from:'09:20:20'}),b=slot({day:'2027-01-04',meets:JAN});full(a,9);full(b,15);});
@@ -40,4 +40,17 @@ test('開催の探し方：予定表が違っていても探し当てる。見�
  const r=await rosterParsers({sleep:async()=>{},meetings:{'2027-01-04':['2027069901']}}).roster(mk(),'2027-01-04');assert.equal(r.races.length,12);
  await assert.rejects(rosterParsers({sleep:async()=>{},meetings:{}}).roster(async k=>k==='list'?'':'','2027-01-04'),{code:'FETCH_FAILED'});
  let n=0;await assert.rejects(rosterParsers({sleep:async()=>{}}).roster(async()=>{n++;throw Object.assign(Error('x'),{code:'ACCESS_DENIED'});},'2027-01-04'),{code:'ACCESS_DENIED'});assert.equal(n,1);
+});
+test('一番最後の起動で送信に失敗しても、受付時刻を過ぎた次の起動が送信だけをやり直す。その間の失敗は黙らない',()=>{
+ const x=slot({downGit:[['16:19:00','16:29:00']],until:'16:30:50'});full(x,14);assert.equal(x.ends.at(-1),'complete');assert.ok(x.events.includes('stopped/transient'),String(x.events));
+ assert.equal(x.fetches.filter(f=>f.t>='16:20:00').length,0);
+});
+for(const st of [403,429,401])test(`断られた（${st}）直後、記録する前に強制終了しても忘れない。二度と取りに行かず、知らせる`,()=>{
+ const x=slot({deny:'14:00:00',denyStatus:st,dieOnDeny:true});assert.equal(x.fetches.filter(f=>f.t>='14:00:00').length,1,JSON.stringify(x.ends));assert.ok(x.events.includes(st===401?'halted/unauthorized':'stopped/refused'),String(x.events));
+ const s=JSON.parse(readFileSync(join(x.control,'resume.json'),'utf8'));assert.deepEqual([s.lastDayOutcome,s.consecutiveDenied],['denied',1]);assert.equal(x.halted,st===401);
+});
+test('普通に断られた時も、続けて断られた日数は1日として数える',()=>{const x=slot({deny:'14:00:00'}),s=JSON.parse(readFileSync(join(x.control,'resume.json'),'utf8'));assert.deepEqual([s.lastDayOutcome,s.consecutiveDenied],['denied',1]);assert.equal(x.halted,false);});
+test('通信の数：普段は200回以内。どれだけやり直しても、1つの回で600回を越えない',()=>{
+ const a=slot();assert.ok(a.fetches.length<=200,String(a.fetches.length));
+ const b=slot({badPage:'202609050811',kills:Array.from({length:40},(_,i)=>{const m=12*60+i*6;return String(Math.floor(m/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0')+':30';})});assert.ok(b.fetches.length<=600,String(b.fetches.length));
 });
