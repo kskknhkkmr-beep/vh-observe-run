@@ -97,3 +97,8 @@ test('通信を出す直前の待ちが延びて発走5分前を過ぎたら、�
  assert.deepEqual(b.count.missing.map(m=>[m.got,m.reason]),[[3,'fetch_failed']]);
  for(const [id,n] of b.sent){const p=[...races(d,{'202609050199':'14:15'})].find(([k])=>k===id)[1];assert.ok(Date.parse(d+'T'+p+':00+09:00')-n>300000);}
 });
+test('設定：置き場所は、正しい形の場所だけを受け付ける',()=>{
+ const p=join(mkdtempSync(join(tmpdir(),'cfg-')),'c.json'),base={control:'C:/vh/control',expectedCommit:C,raceDays:['2026-12-27'],outbox:'C:/vh/outbox',series:'trial',counts_for_500R:false,remotes:REMOTES};
+ const good=v=>{writeFileSync(p,JSON.stringify({...base,store_dir:v}));try{loadConfig(p);return true;}catch{return false;}};
+ assert.ok(good('C:\\vh\\store'));for(const v of ['','store','../x','C:/vh/../x',1,null])assert.equal(good(v),false,String(v));
+});

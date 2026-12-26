@@ -1,17 +1,17 @@
 // Kuro (2026-12-26): わざと壊す試験。5分おきの起動を1回分まわし、強制終了・通信断・出遅れ・送信失敗・拒否を起こす（通信なし）
 import test from 'node:test';import assert from 'node:assert/strict';import {spawnSync} from 'node:child_process';
-import {mkdtempSync,mkdirSync,writeFileSync,readFileSync,existsSync} from 'node:fs';import {join} from 'node:path';import {tmpdir} from 'node:os';import {fileURLToPath} from 'node:url';
+import {mkdtempSync,mkdirSync,writeFileSync,readFileSync,existsSync,rmSync,readdirSync} from 'node:fs';import {join,dirname} from 'node:path';import {tmpdir} from 'node:os';import {fileURLToPath} from 'node:url';
 import {liveDeps} from './live-bridge.mjs';import {initControl} from './auto-resume.mjs';import {countDay} from './full-day-count.mjs';import {candidates,rosterParsers} from './full-roster.mjs';
 const E={...process.env,GIT_AUTHOR_NAME:'t',GIT_AUTHOR_EMAIL:'t@t',GIT_COMMITTER_NAME:'t',GIT_COMMITTER_EMAIL:'t@t'},CHILD=fileURLToPath(new URL('./retry-child.mjs',import.meta.url));
 const g=(cwd,a)=>{const r=spawnSync('git',a,{cwd,encoding:'utf8',env:E,maxBuffer:1<<27});if(r.status!==0)throw Error(a.join(' ')+r.stderr);return r.stdout;};
 const DEC={'06':'2026060508','09':'2026090508'},JAN={'06':'2027060101','08':'2027080101'};
-export function slot({day='2026-12-27',segment=2,meets=DEC,from='11:50:50',keep=null,...o}={}){
+export function slot({day='2026-12-27',segment=2,meets=DEC,from='11:50:50',keep=null,store=null,...o}={}){
  let remotes={},bases={};const dir=mkdtempSync(join(tmpdir(),'try-')),rem=join(dir,'rem'),control=keep?.control??join(dir,'control');
  if(keep){remotes=keep.remotes;bases=keep.bases;}else{mkdirSync(rem);mkdirSync(control);
  for(const [s,b,f] of [['private','main','README.md'],['public','vh-trial-head','heads-trial.jsonl']]){const w=join(rem,s),bare=join(rem,s+'.git');g(rem,['init','-q','-b',b,w]);writeFileSync(join(w,f),s==='public'?'':'x');g(w,['add','.']);g(w,['commit','-qm','i']);g(rem,['clone','-q','--bare',w,bare]);remotes[s]={url:bare,branch:b};bases[s]=g(bare,['rev-parse','refs/heads/'+b]).trim();}
  const root=mkdtempSync(join(tmpdir(),'vh-connection-fixture-surface-'));for(const s of ['private','public']){const d=join(root,s+'.git');g(root,['clone','-q','--bare','--single-branch','--branch',remotes[s].branch,remotes[s].url,d]);if(s==='public'){g(d,['update-ref','refs/heads/main','refs/heads/vh-trial-head']);g(d,['symbolic-ref','HEAD','refs/heads/main']);}}
  initControl(control,root);}
- const at=x=>Date.parse(day+'T'+x+'+09:00'),W={day,segment,meets,dir,log:join(dir,'log'),clock:join(dir,'clock'),...o,config:{control,expectedCommit:'a'.repeat(40),raceDays:['2026-12-27','2027-01-04'],remotes,initialBases:bases,all_races_from:'2026-12-27-1'}};writeFileSync(W.log,'');
+ const at=x=>Date.parse(day+'T'+x+'+09:00'),W={day,segment,meets,dir,log:join(dir,'log'),clock:join(dir,'clock'),...o,config:{control,expectedCommit:'a'.repeat(40),raceDays:['2026-12-27','2027-01-04'],remotes,initialBases:bases,all_races_from:'2026-12-27-1',...(store?{store_dir:store}:{})}};writeFileSync(W.log,'');
  const last=o.until?at(o.until):segment===1?at('11:40:20'):at('16:25:50');let busy=0,starts=0;
  for(let t=at(from);t<=last;t+=300000){if(t<busy)continue;starts++;W.now=t;writeFileSync(W.clock,String(t));writeFileSync(join(dir,'w.json'),JSON.stringify(W));   // 動いている間の起動は無視される
   const r=spawnSync(process.execPath,['--no-warnings',CHILD,join(dir,'w.json')],{encoding:'utf8'});if(r.status!==0&&r.signal!=='SIGKILL')throw Error(r.stderr);busy=Number(readFileSync(W.clock,'utf8'));}
@@ -71,3 +71,15 @@ test('通信を出す直前の書き込みが遅れて発走5分前になった�
  for(const [cost,sent] of [[0,1],[1,0],[2,0],[5000,0]]){let n=99999,k=0;const d=liveDeps({fetch:async()=>{k++;return {status:200,ok:true,headers:{get:()=>''},arrayBuffer:async()=>new Uint8Array()};},clock:{now:()=>n,sleepUntil:async t=>{n=Math.max(n,t);}},full:true,onSend:()=>{n+=cost;}});
   d.sendLimit.until=100000;await d.transport.getWinOddsRaw('202606050801').catch(()=>{});assert.equal(k,sent,String(cost));}
 });
+const cur=x=>JSON.parse(readFileSync(join(x.control,'current.json'),'utf8')).root;
+test('記録の置き場所：一時フォルダから決まった場所へ移り、元が掃除で消えても、次の開催日も続きから動く',()=>{
+ const store=join(mkdtempSync(join(tmpdir(),'store-')),'vh-store'),old=slot({segment:1,from:'09:20:20'}),before=cur(old);assert.equal(dirname(before),tmpdir());
+ const a=slot({keep:old,store});full2(a,14);assert.equal(dirname(cur(a)),store);assert.ok(existsSync(before));
+ rmSync(before,{recursive:true,force:true});
+ const b=slot({keep:old,store,day:'2027-01-04',segment:1,meets:JAN,from:'09:20:20'});full2(b,9);assert.equal(dirname(cur(b)),store);
+});
+test('置き場所を移した後に強制終了しても、続きから取れて、作り直した記録も同じ場所に置かれる',()=>{
+ const store=join(mkdtempSync(join(tmpdir(),'store-')),'s'),x=slot({store,kills:['13:20:00','14:20:00']});full(x,14);assert.equal(dirname(cur(x)),store);
+ for(const p of readFileSync(join(x.control,'roots.log'),'utf8').split('\n').filter(Boolean))assert.equal(dirname(p),store);
+});
+test('置き場所を作れない時は、今までの場所のまま全部取る',()=>{const f=join(mkdtempSync(join(tmpdir(),'store-')),'file');writeFileSync(f,'x');const x=slot({store:join(f,'no')});full(x,14);assert.equal(dirname(cur(x)),tmpdir());});

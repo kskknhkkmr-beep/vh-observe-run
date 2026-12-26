@@ -3,9 +3,11 @@
 // Order (umi rev2/rev3): race day -> started -> version + time/slot -> build acquisition parts -> run -> mirror.
 // Development only: no real fetch, GitHub push or hub-signal write happens in tests (all injected).
 // Real use needs separate owner approval (connection test, keys, enabling the task).
-import {readFileSync,existsSync,writeFileSync,appendFileSync,statSync,unlinkSync,readdirSync} from 'node:fs';
-import {join} from 'node:path';
+import {readFileSync,existsSync,writeFileSync,appendFileSync,statSync,mkdirSync,cpSync,realpathSync,renameSync,unlinkSync,readdirSync} from 'node:fs';
+import {join,basename,dirname} from 'node:path';
+import {tmpdir} from 'node:os';
 import {spawnSync} from 'node:child_process';
+import {createHash} from 'node:crypto';
 import {pathToFileURL,fileURLToPath} from 'node:url';
 import {validateRemoteConfig,sideRunners,mirror,signalPublisher,createDelivery,heads,remoteHeads,assertRemoteHead,keyPath} from './remote-wire.mjs';
 export {mirror} from './remote-wire.mjs';
@@ -30,6 +32,8 @@ export function loadConfig(p){
   // Trial label (owner 12/21 13:26: the 12/26-28 records are a trial and do not count toward 500R).
   &&c.series==='trial'&&c.counts_for_500R===false
   // 書かなければ今までどおり1レース。書けば、その回（例 2026-12-27-2 ＝12/27の昼）から後は全レース
+  // 記録の置き場所。書かなければ今までどおり一時フォルダ
+  &&(c.store_dir===undefined||keyPath(c.store_dir))
   &&(c.all_races_from===undefined||(typeof c.all_races_from==='string'&&/-[12]$/.test(c.all_races_from)&&realDay(c.all_races_from.slice(0,-2))));
  // The public store is a dedicated branch (never the code branch 'main' of vh-observe-run).
  if(!ok)throw Error('bad_config');
@@ -79,6 +83,7 @@ export async function runSlot({config,segment,now=Date.now(),installedCommit,fet
   }
   notify(sig('started'));
   const rootNow=()=>read(join(control,'current.json')).root,mark=join(control,name+'.denied');
+  if(all&&config.store_dir)moveStore(control,config.store_dir);
   // 断られた直後、記録する前に止まっていた時も、断られたことを忘れない。朝の拒否は昼も、前の開催日の拒否は次の開催日も見つける
   if(all){
    let st=prior;
@@ -154,6 +159,31 @@ export async function runSlot({config,segment,now=Date.now(),installedCommit,fet
   if(!m.ok){if(m.inconsistent)return {...halt('mirror-halted.json','mirror_remote_mismatch'),mirror:m,built};notify(sig('stopped','transient'));return {...r,built,ok:false,stage:'mirror_failed',mirror:m};}
   unlinkSync(pending);if(r.ok||['refused_saved','held_same_day'].includes(r.stage))finish(r.ok?'complete':'refused');return {...r,built,mirror:m};
  }finally{release();}
+}
+// 一時フォルダは掃除で消えることがあるので、記録一式を決まった場所へ写し、確かめてから切り替える。元は消さない。
+// うまくいかない時は、その日の取得を優先して、今までの場所のまま動かす
+function moveStore(control,dir){
+ const old=Object.fromEntries(['TEMP','TMP','TMPDIR'].map(k=>[k,process.env[k]])),back=()=>{for(const [k,v] of Object.entries(old))if(v===undefined)delete process.env[k];else process.env[k]=v;};
+ try{
+  mkdirSync(dir,{recursive:true});const store=realpathSync(dir),cur=join(control,'current.json'),root=realpathSync(read(cur).root);
+  if(dirname(root)!==store){
+   const to=join(store,basename(root)),part=join(store,'copying-'+Date.now()+'-'+process.pid);if(existsSync(to))throw Error('store_target_exists');
+   cpSync(root,part,{recursive:true,errorOnExist:true,preserveTimestamps:true});
+   if(fingerprint(part)!==fingerprint(root))throw Error('copy_mismatch');
+   renameSync(part,to);appendFileSync(join(control,'roots.log'),to+'\n');replace(cur,{root:to});
+  }
+  for(const k of ['TEMP','TMP','TMPDIR'])process.env[k]=store;
+  if(realpathSync(tmpdir())!==store)throw Error('store_not_used');
+  process.stdout.write('VH_STORE ok\n');
+ }catch{
+  back();process.stdout.write('VH_STORE kept_old\n');
+  // 前に切り替え済みなのに今回だけ失敗した時は、切り替え先のまま使う
+  try{const r=realpathSync(read(join(control,'current.json')).root);if(dirname(r)!==realpathSync(tmpdir()))for(const k of ['TEMP','TMP','TMPDIR'])process.env[k]=dirname(r);}catch{}
+ }
+}
+function fingerprint(dir){
+ const h=createHash('sha256'),walk=(d,rel)=>{for(const e of readdirSync(d,{withFileTypes:true}).sort((a,b)=>a.name<b.name?-1:1)){const p=join(d,e.name),r=rel+'/'+e.name;if(e.isDirectory()){h.update('d'+r+'\n');walk(p,r);}else{const b=readFileSync(p);h.update('f'+r+' '+b.length+'\n');h.update(b);}}};
+ walk(dir,'');return h.digest('hex');
 }
 const holdOf=root=>{try{return read(join(root,'state','hold.json'));}catch{return null;}};
 function refusedSaved(root,date,segment){const h=holdOf(root);return h?.stage==='refused_saved'&&h.run===runOf(date,segment);}
