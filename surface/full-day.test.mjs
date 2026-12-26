@@ -121,7 +121,9 @@ test('発走前の証拠：GitHubの受付時刻（模擬）で照合する。�
  assert.ok(chk(rec(-60000)).races.every(x=>!x.latest_proven&&x.reason==='clock_mismatch'));            // 記録より前に受け付けた矛盾
  // 最後の先端だけを、書くより2秒前に受け付けた事にする：その先端は、自分も、間の行も証明しない（最後の1回だけが対象から外れる）
  {const last=hs.at(-1).h,before=ledger[hs.at(-2).h.seq],two=[hs.at(-1)],k=mk(two),one=ms=>chk(rec(ms,{},k),ledger,k).races.reduce((n,x)=>n+x.proven,0);assert.ok(last.seq>before.seq);const late=Date.parse(ledger[last.seq].recorded_at);
-  assert.equal(chk([{...rec(0,{},k)[0],timestamp:new Date(late-2000).toISOString().slice(0,19)+'Z'}],ledger,k).races.reduce((n,x)=>n+x.proven,0),0);assert.ok(one(1000)>=1);}
+  assert.equal(chk([{...rec(0,{},k)[0],timestamp:new Date(late-2000).toISOString().slice(0,19)+'Z'}],ledger,k).races.reduce((n,x)=>n+x.proven,0),0);assert.ok(one(1000)>=1);
+  // 同じ秒の中で前後が分からない受付（先端の記録が、受付の秒の始まりより後）も証明に使わない。ちょうどの時は使う
+  const sec=Math.floor(late/1000)*1000,at=ms=>chk([{...rec(0,{},k)[0],timestamp:new Date(ms).toISOString()}],ledger,k).races.reduce((n,x)=>n+x.proven,0);assert.equal(at(late-1),0);assert.equal(at(late-500),0);assert.ok(at(late)>=1);assert.equal(at(sec)>0,sec===late);}
  assert.equal(chk([]).reason,'receipt_gap');                                      // 受付の記録が無い
  assert.equal(chk(rec(5000).slice(0,-1)).reason,'receipt_gap');                                         // 受付記録の取り漏れ
  assert.equal(chk(rec(5000).filter((_,i)=>i!==3)).reason,'receipt_gap');

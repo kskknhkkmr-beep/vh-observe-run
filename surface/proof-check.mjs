@@ -29,15 +29,15 @@ export function proofCheck({ledger,repo,receipts,run,trust}){
  const read=readHeads({repo,receipts,trust});if(!read.ok)return {ok:false,reason:read.reason,races:[]};
  const seals=read.heads.filter(h=>h.run_id===run&&ledger[h.seq]?.hash===h.hash&&ledger[h.seq].run_id===run);
  // ある行が「遅くともこの時刻にはあった」と言える受付時刻。手元の時刻と矛盾する物（記録より前の受付）は使わない
- // 先端そのものを書いた時刻より前に受け付けられた事になっている先端は、間の行の証明にも使わない（未来の先端で、前の行を助けない）
- const min=(r,xs)=>Math.min(...xs.filter(s=>s.seq>=r.seq).map(s=>s.at)),sound=seals.filter(s=>s.at+999>=T(ledger[s.seq].recorded_at));
- const proofAt=r=>{const at=min(r,sound);return at===Infinity?{at:min(r,seals),sane:false}:{at,sane:at+999>=T(r.recorded_at)};};
+ // 受付時刻は秒まで。先端そのものを書いた時刻より前に受け付けられた、または同じ秒で前後が分からない先端は、間の行の証明にも使わない（未来の先端で、前の行を助けない）
+ const min=(r,xs)=>Math.min(...xs.filter(s=>s.seq>=r.seq).map(s=>s.at)),sound=seals.filter(s=>s.at>=T(ledger[s.seq].recorded_at));
+ const proofAt=r=>{const at=min(r,sound);return at===Infinity?{at:min(r,seals),sane:false}:{at,sane:at>=T(r.recorded_at)};};
  const races=new Map(),last=new Map();for(const r of ledger)if(r.run_id===run&&r.type==='schedule_version'){const p=last.get(r.body.race_id),own=T(r.body.post_time)-LEAD;if(r.body.version!==(p?.version??0)+1||!Number.isFinite(own))return {ok:false,reason:'schedule_conflict',races:[]};
   // 発走が遅くなる変更で締切を延ばすのは、変更そのものが、前の締切より前に受け付けられていた時だけ（手元の時刻は根拠にしない）
   const {at,sane}=proofAt(r);last.set(r.body.race_id,{...r.body,limit:p&&!(sane&&at+999<p.limit)?Math.min(own,p.limit):own});}
  for(const id of last.keys())races.set(id,{race_id:id,shots:0,proven:0,latest_proven:false,reason:'no_shot'});
  for(const r of ledger){if(r.run_id!==run||r.type!=='odds_snapshot'||!(r.body.odds_count>0))continue;const v=last.get(r.body.race_id);if(!v||r.body.schedule_version!==v.version)continue;
-  const o=races.get(r.body.race_id),limit=v.limit,{at,sane}=proofAt(r);o.shots++;const good=at+999<=limit&&sane&&T(r.recorded_at)>=T(r.body.fetch_started_at);   // 受付時刻は秒までなので、締切は厳しい側・矛盾は切り捨て分だけ許す
+  const o=races.get(r.body.race_id),limit=v.limit,{at,sane}=proofAt(r);o.shots++;const good=at+999<=limit&&sane&&T(r.recorded_at)>=T(r.body.fetch_started_at);   // 受付時刻は秒まで。締切側も記録側も、厳しい方で比べる（判定の judge.mjs と同じ約束）
   if(good)o.proven++;o.latest_proven=good;o.reason=good?'none':at===Infinity?'no_receipt':at+999>limit?'late_receipt':'clock_mismatch';}
  return {ok:true,races:[...races.values()]};
 }
