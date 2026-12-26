@@ -1,3 +1,4 @@
+import {acquireLock} from './durable-state.mjs';
 // Kuro (2026-12-26): 実際の番組表3日分で、朝と昼の2回だけで全レースが取れることを確かめる（通信なし）
 import {canon,sha256} from './engine/adapter/src/canon.mjs';import test from 'node:test';import assert from 'node:assert/strict';import {spawnSync} from 'node:child_process';
 import {mkdtempSync,mkdirSync,writeFileSync,readFileSync} from 'node:fs';import {join} from 'node:path';import {tmpdir} from 'node:os';
@@ -13,7 +14,7 @@ function world(raceDays,more){
  return {config,async run(day,segment,{latency=800,denyAfter=Infinity,extra={},failAt=0,move=null,oversleep=null,stall=null,live=null}={}){
   const sent=[];let n=Date.parse(day+'T'+(segment===1?'09:20:00':'11:50:00')+'+09:00'),calls=0;const events=[],base=site(races(day,extra),{latency,tick:x=>{n+=x;},change:id=>move&&id===move.id&&J(n)>=move.after?move.to:null});
   const fetch=async u=>{if(u.includes('api_get_jra_odds'))sent.push([/race_id=(\d{12})/.exec(u)[1],n]);if(++calls===failAt)throw Error('net');return calls>denyAfter?{status:403,ok:false}:base(u);};
-  const r=await runSlot({config,segment,now:n,live:live&&{push:h=>live(h,n)},installedCommit:C,fetch,notify:e=>events.push(e.event),git:(s,c,a)=>g(c,a),clock:{now:()=>n,sleepUntil:async t=>{n=Math.max(n,t);if(oversleep&&J(t)===oversleep.at)n=t+oversleep.ms;if(stall&&J(t)>=stall.from&&J(t)<=stall.to)n=t+stall.ms;}}});
+  const r=await runSlot({config,segment,now:n,live:live&&(()=>({push:h=>live(h,n),close:async()=>live.close?.(config)})),installedCommit:C,fetch,notify:e=>events.push(e.event),git:(s,c,a)=>g(c,a),clock:{now:()=>n,sleepUntil:async t=>{n=Math.max(n,t);if(oversleep&&J(t)===oversleep.at)n=t+oversleep.ms;if(stall&&J(t)>=stall.from&&J(t)<=stall.to)n=t+stall.ms;}}});
   const tally=(date,s)=>{const f=x=>spawnSync('git',['-C',remotes.private.url,'show',`main:fixtures/trial/${date}/seg${s}/trial-${date.replaceAll('-','')}${s}-1/${x}`],{encoding:'utf8',maxBuffer:1<<26}).stdout,ledger=f('ledger.jsonl'),head=f('head.json');return {ledger,head,count:countDay({ledger,head,date,segment:s})};};
   const pub=g(remotes.public.url,['show','vh-trial-head:heads-trial.jsonl']).split('\n').filter(Boolean).map(JSON.parse);
   const p=`fixtures/trial/${day}/seg${segment}/trial-${day.replaceAll('-','')}${segment}-1/ledger.jsonl`;
@@ -143,3 +144,4 @@ test('発走前の証拠：GitHubの受付時刻（模擬）で照合する。�
  const bad=structuredClone(ledger);bad[5].body.odds_count=99;assert.equal(chk(rec(5000),bad).ok,false);
 });
 test('送る係が例外を出しても、取得は全部続く',async()=>{const d='2026-12-27',w=world([d],{all_races_from:d+'-2'}),b=await w.run(d,2,{live:()=>{throw Error('x');}});assert.equal(b.count.complete,14);});
+test('送る係は、回の鍵を持っている間に始まり、終わりを確かめてから鍵を放す',async()=>{const d='2026-12-27',w=world([d],{all_races_from:d+'-2'}),seen=[];const f=()=>{};f.close=async c=>{await new Promise(r=>setTimeout(r,200));try{acquireLock(join(c.control,'surface-slot-lock.sqlite'))();seen.push('free');}catch{seen.push('locked');}return {ended:true,left:0,unknown:0,logFailed:0};};const b=await w.run(d,2,{live:f});assert.equal(b.count.complete,14);assert.deepEqual(seen,['locked']);});

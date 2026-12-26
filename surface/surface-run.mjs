@@ -63,7 +63,7 @@ export async function runSlot({config,segment,now=Date.now(),installedCommit,fet
  const startUntil=all?LAST_START[segment]:s.cutoff,late=m=>m<s.start||m>=startUntil,tell=notify;
  const finish=stage=>{if(all&&!existsSync(finished))putNew(finished,JSON.stringify({stage})+'\n');};
  if(all&&existsSync(finished))return {ok:true,stage:'already_finished',built:0};
- let release;
+ let release,sender=null;   // sender：印を送る係。鍵を取った後に始め、終わりを確かめてから鍵を放す
  // 朝の回の片付けが長引いている時は、少し待つ
  for(const until=clock.now()+(all?LOCK_WAIT_MS:0);;){
   try{release=acquireLock(join(control,'surface-slot-lock.sqlite'));break;}catch(e){if(clock.now()>=until)return {ok:false,stage:'busy_or_interrupted'};await clock.sleepUntil(clock.now()+5000);}
@@ -151,7 +151,7 @@ export async function runSlot({config,segment,now=Date.now(),installedCommit,fet
   const actual=jst(clock.now());if(actual.date!==date||late(actual.minute))return {ok:false,stage:'missed_start_after_preparation',built};
   // Persist exact pre-observation basis before generating any local data.
   p={date,segment,base,target:null,verified:{}};putNew(pending,JSON.stringify(p)+'\n');
-  const observe=()=>{const actual=jst(clock.now());if(actual.date!==date||late(actual.minute))throw Error('missed_start_after_preparation');if(all)putNew(join(control,name+'.reach-'+(reached+1)),'1\n');built++;return {...liveDeps({fetch,clock,full:all,...(all?{onSend,onDenied}:{})}),...(all?{maxRaces:Infinity,partial,...(live?{onHead:h=>live.push(h)}:{})}:{})};};
+  const observe=()=>{const actual=jst(clock.now());if(actual.date!==date||late(actual.minute))throw Error('missed_start_after_preparation');if(all)putNew(join(control,name+'.reach-'+(reached+1)),'1\n');built++;return {...liveDeps({fetch,clock,full:all,...(all?{onSend,onDenied}:{})}),...(all?{maxRaces:Infinity,partial,...(live?{onHead:h=>(sender??=live()).push(h)}:{})}:{})};};
   const count=join(control,name+'.requests'),onSend=()=>{if((existsSync(count)?statSync(count).size:0)>=MAX_REQUESTS)throw Error('request_limit');appendFileSync(count,'.');},onDenied=status=>{if(!existsSync(mark))putNew(mark,JSON.stringify({status})+'\n');};
   const partial=all&&tries?leftover(control,date,segment):null;
   const policy={mode:'offline-only',enabled:true,approvedDates:config.raceDays,genesisApproved:true,...(all?{startUntil}:{}),...policyBase,...(config.initialBases?{initialBases:config.initialBases}:{})};
@@ -166,7 +166,7 @@ export async function runSlot({config,segment,now=Date.now(),installedCommit,fet
   const m=syncPending({root,config,git,p,pending,remote:base});
   if(!m.ok){if(m.inconsistent)return {...halt('mirror-halted.json','mirror_remote_mismatch'),mirror:m,built};notify(sig('stopped','transient'));return {...r,built,ok:false,stage:'mirror_failed',mirror:m};}
   unlinkSync(pending);if(r.ok||['refused_saved','held_same_day'].includes(r.stage))finish(r.ok?'complete':'refused');return {...r,built,mirror:m};
- }finally{release();}
+ }finally{try{const c=await sender?.close();if(c&&(!c.ended||c.left||c.unknown||c.logFailed))process.stdout.write('VH_LIVE '+JSON.stringify(c)+'\n');}catch{process.stdout.write('VH_LIVE close_failed\n');}finally{release();}}
 }
 // 一時フォルダは掃除で消えることがあるので、記録一式を決まった場所へ写し、確かめてから切り替える。元は消さない。
 // うまくいかない時は、その日の取得を優先して、今までの場所のまま動かす
@@ -253,9 +253,9 @@ if(isMain){
  const eligible=config.raceDays.includes(date)&&[1,2].includes(seg);
  const delivery=eligible?createDelivery({outbox:config.outbox,slot:date+'-'+seg,publish:signalPublisher({remote:config.remotes.signal,git})}):null;
  const clock={now:()=>Date.now(),sleepUntil:t=>new Promise(r=>setTimeout(r,Math.max(0,t-Date.now())))};
- const live=eligible&&config.live_head===true&&config.all_races_from!==undefined&&date+'-'+seg>=config.all_races_from?startLive({url:config.remotes.public.url,env:envs.public,log:join(config.control,'live-head.log')}):null;
+ const live=eligible&&config.live_head===true&&config.all_races_from!==undefined&&date+'-'+seg>=config.all_races_from?()=>startLive({url:config.remotes.public.url,env:envs.public,log:join(config.control,'live-head.log')}):null;
  runSlot({live,config,segment:seg,now,installedCommit:head.stdout.trim(),fetch:globalThis.fetch,notify:delivery?.notify??(()=>{}),git,clock})
-  .then(async r=>{if(live){const c=await live.close();if(!c.ended||c.left||c.unknown||c.logFailed)process.stdout.write('VH_LIVE '+JSON.stringify(c)+'\n');}if(delivery&&!delivery.flush()){process.stdout.write('VH_SIGNAL_PENDING\n');process.exitCode=1;}process.stdout.write('VH_SLOT '+(r.ok?'ok':r.stage??'stopped')+' series=trial counts_for_500R=false\n');if(!r.ok&&!['not_race_day'].includes(r.stage))process.exitCode=1;})
+  .then(async r=>{if(delivery&&!delivery.flush()){process.stdout.write('VH_SIGNAL_PENDING\n');process.exitCode=1;}process.stdout.write('VH_SLOT '+(r.ok?'ok':r.stage??'stopped')+' series=trial counts_for_500R=false\n');if(!r.ok&&!['not_race_day'].includes(r.stage))process.exitCode=1;})
   .catch(()=>{process.stdout.write('VH_SLOT error\n');process.exitCode=1;});
 }
 
