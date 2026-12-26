@@ -9,7 +9,10 @@ export const SEGMENTS=[{id:1,window_start_from:'09:25',window_start_until:'11:50
 export function liveDeps({fetch,clock,sleep}){
  if(typeof fetch!=='function'||!clock)throw Error('live_deps_incomplete');
  const config={...CONFIG,segments:SEGMENTS,live_fetch_enabled:true};
- return {config,clock,transport:liveTransport(config,{fetch,now:clock.now,sleep:sleep??(ms=>clock.sleepUntil(clock.now()+ms))})};
+ // オッズは、発走5分前になっていたら通信を出さない（待っている間に過ぎた時も）。全レースの回だけ until が入る
+ const sendLimit={until:null},isOdds=u=>u.includes('api_get_jra_odds');
+ const guarded=async(url,o)=>{if(isOdds(String(url))&&sendLimit.until!==null&&clock.now()>=sendLimit.until)throw Error('send_window_closed');return fetch(url,o);};
+ return {config,clock,sendLimit,transport:liveTransport(config,{fetch:guarded,now:clock.now,sleep:sleep??(ms=>clock.sleepUntil(clock.now()+ms))})};
 }
 export const adapterVersion=CONFIG.adapter_version;
 

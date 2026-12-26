@@ -59,7 +59,7 @@ export async function offlineRun(root,{date,segment,mode,minute,enabled=true,gen
   const clock=deps?.clock??{now:()=>now,sleepUntil:async(t)=>{now=Math.max(now,t);}};
   // No liveTransport, no config with endpoints, no environment event impersonation.
   if(process.env.GITHUB_OUTPUT)throw Error('outside offline environment');
-  const code=await (deps?.maxRaces===Infinity?runAll:runSegment)({config:deps?.config??CONFIG,segmentId:segment,date,transport:deps?.transport??fakeTransport(date,segment,status,events),clock,outDir:out,runId:id.run,externalHead:anchor,maxRaces:deps?.maxRaces??(mode==='trial'?1:Infinity)});
+  const code=await (deps?.maxRaces===Infinity?runAll:runSegment)({config:deps?.config??CONFIG,segmentId:segment,date,transport:deps?.transport??fakeTransport(date,segment,status,events),clock,outDir:out,runId:id.run,externalHead:anchor,maxRaces:deps?.maxRaces??(mode==='trial'?1:Infinity),...(deps?.sendLimit?{sendLimit:deps.sendLimit}:{})});
   if(code!==0 && code!==5) return hold('observe_failed');
   const ledger=join(out,'ledger.jsonl'), headp=join(out,'head.json');
   if(!existsSync(ledger)||!existsSync(headp))return hold('no_record');

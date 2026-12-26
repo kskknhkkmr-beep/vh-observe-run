@@ -10,16 +10,16 @@ function world(raceDays,more){
  for(const [s,b,f] of [['private','main','README.md'],['public','vh-trial-head','heads-trial.jsonl']]){const w=join(rem,s),bare=join(rem,s+'.git');g(rem,['init','-q','-b',b,w]);writeFileSync(join(w,f),s==='public'?'':'x');g(w,['add','.']);g(w,['commit','-qm','i']);g(rem,['clone','-q','--bare',w,bare]);remotes[s]={url:bare,branch:b};bases[s]=g(bare,['rev-parse','refs/heads/'+b]).trim();}
  const root=mkdtempSync(join(tmpdir(),'vh-connection-fixture-surface-'));for(const s of ['private','public']){const d=join(root,s+'.git');g(root,['clone','-q','--bare','--single-branch','--branch',remotes[s].branch,remotes[s].url,d]);if(s==='public'){g(d,['update-ref','refs/heads/main','refs/heads/vh-trial-head']);g(d,['symbolic-ref','HEAD','refs/heads/main']);}}
  initControl(control,root);const config={control,expectedCommit:C,raceDays,remotes,initialBases:bases,...more};
- return {config,async run(day,segment,{latency=800,denyAfter=Infinity,extra={},failAt=0,move=null,oversleep=null}={}){
-  let n=Date.parse(day+'T'+(segment===1?'09:20:20':'11:50:50')+'+09:00'),calls=0;const events=[],base=site(races(day,extra),{latency,tick:x=>{n+=x;},change:id=>move&&id===move.id&&J(n)>=move.after?move.to:null});
-  const fetch=async u=>{if(++calls===failAt)throw Error('net');return calls>denyAfter?{status:403,ok:false}:base(u);};
-  const r=await runSlot({config,segment,now:n,installedCommit:C,fetch,notify:e=>events.push(e.event),git:(s,c,a)=>g(c,a),clock:{now:()=>n,sleepUntil:async t=>{n=Math.max(n,t);if(oversleep&&J(t)===oversleep.at)n=t+oversleep.ms;}}});
+ return {config,async run(day,segment,{latency=800,denyAfter=Infinity,extra={},failAt=0,move=null,oversleep=null,stall=null}={}){
+  const sent=[];let n=Date.parse(day+'T'+(segment===1?'09:20:20':'11:50:50')+'+09:00'),calls=0;const events=[],base=site(races(day,extra),{latency,tick:x=>{n+=x;},change:id=>move&&id===move.id&&J(n)>=move.after?move.to:null});
+  const fetch=async u=>{if(u.includes('api_get_jra_odds'))sent.push([/race_id=(\d{12})/.exec(u)[1],n]);if(++calls===failAt)throw Error('net');return calls>denyAfter?{status:403,ok:false}:base(u);};
+  const r=await runSlot({config,segment,now:n,installedCommit:C,fetch,notify:e=>events.push(e.event),git:(s,c,a)=>g(c,a),clock:{now:()=>n,sleepUntil:async t=>{n=Math.max(n,t);if(oversleep&&J(t)===oversleep.at)n=t+oversleep.ms;if(stall&&J(t)>=stall.from&&J(t)<=stall.to)n=t+stall.ms;}}});
   const tally=(date,s)=>{const f=x=>spawnSync('git',['-C',remotes.private.url,'show',`main:fixtures/trial/${date}/seg${s}/trial-${date.replaceAll('-','')}${s}-1/${x}`],{encoding:'utf8',maxBuffer:1<<26}).stdout,ledger=f('ledger.jsonl'),head=f('head.json');return {ledger,head,count:countDay({ledger,head,date,segment:s})};};
   const pub=g(remotes.public.url,['show','vh-trial-head:heads-trial.jsonl']).split('\n').filter(Boolean).map(JSON.parse);
   const p=`fixtures/trial/${day}/seg${segment}/trial-${day.replaceAll('-','')}${segment}-1/ledger.jsonl`;
   const rows=spawnSync('git',['-C',remotes.private.url,'show','main:'+p],{encoding:'utf8',maxBuffer:1<<26}).stdout.split('\n').filter(Boolean).map(JSON.parse),per={};
   for(const x of rows)if(x.type==='odds_snapshot'&&x.run_id===`trial-${day.replaceAll('-','')}${segment}-1`)per[x.body.race_id]=(per[x.body.race_id]??0)+1;
-  return {r,end:J(n),per,events,calls,pub,...tally(day,segment)};
+  return {r,sent,end:J(n),per,events,calls,pub,...tally(day,segment)};
  }};
 }
 for(const latency of [800,9000])for(const day of Object.keys(DAYS))test(`全レース：${day}（通信${latency}ms）は、朝と昼で全レース4回ずつ取れ、時間もぶつからない`,async()=>{
@@ -61,7 +61,7 @@ test('発走時刻が変わって別のレースと同じ時刻になっても�
 test('写しは、封印した元の版と決めた所だけが違う',()=>{
  const f=p=>readFileSync(new URL(p,import.meta.url),'utf8').split('\n').map(l=>l.replace('./adapter/src/','./')),a=f('./engine/adapter/src/run.mjs'),b=f('./engine/run-all.mjs');
  const onlyA=a.filter(l=>!b.includes(l)),onlyB=b.filter(l=>!a.includes(l));
- assert.equal(onlyA.length,1);assert.match(onlyA[0],/if \(job\.at < clock\.now\(\)\) continue/);assert.equal(onlyB.length,7);
+ assert.equal(onlyA.length,2);assert.match(onlyA[0],/^export async function runSegment/);assert.match(onlyA[1],/if \(job\.at < clock\.now\(\)\) continue/);assert.equal(onlyB.length,9);
 });
 test('分け目：11:55発走までは朝、12:00発走は昼で取れる。11:56発走は間に合わず、理由が出る',async()=>{
  const d='2026-12-27',extra={'202607050101':'11:55','202607050102':'11:56','202607050103':'12:00'},w=world([d],{all_races_from:d+'-1'}),a=await w.run(d,1,{extra}),b=await w.run(d,2,{extra});
@@ -89,4 +89,12 @@ test('起きるのが遅れても、発走5分前ちょうど・それより後�
  const d='2026-12-27',id='202606050109',near=async ms=>{const w=world([d],{all_races_from:d+'-2'}),b=await w.run(d,2,{latency:300,oversleep:{at:'14:09:45',ms}});assert.equal(b.r.ok,true);
   const left=b.ledger.trim().split('\n').map(JSON.parse).filter(r=>r.type==='odds_snapshot'&&r.body.race_id===id).map(r=>Date.parse(r.body.post_time)-Date.parse(r.body.fetch_started_at));assert.ok(left.every(x=>x>300000),String(left));return left.length;};
  assert.equal(await near(0),4);assert.equal(await near(12000),4);assert.equal(await near(12001),3);assert.equal(await near(15000),3);assert.equal(await near(16000),3);assert.equal(await near(600000),3);
+});
+test('通信を出す直前の待ちが延びて発走5分前を過ぎたら、通信は出ない（実際に送った時刻で確かめる）',async()=>{
+ const d='2026-12-27',w=world([d],{all_races_from:d+'-2'}),post=Date.parse(d+'T14:15:00+09:00');
+ // 14:15発走が2つ。最後の枠で、1つ目の後の「1秒あける」待ちが20秒に延びる
+ const b=await w.run(d,2,{latency:300,extra:{'202609050199':'14:15'},stall:{from:'14:09:46',to:'14:09:47',ms:20000}});assert.equal(b.r.ok,true);
+ const at=b.sent.filter(([id])=>['202606050109','202609050199'].includes(id)).map(([,n])=>post-n);assert.equal(at.length,7);assert.ok(at.every(x=>x>300000&&x<=360000),String(at));
+ assert.deepEqual(b.count.missing.map(m=>[m.got,m.reason]),[[3,'fetch_failed']]);
+ for(const [id,n] of b.sent){const p=[...races(d,{'202609050199':'14:15'})].find(([k])=>k===id)[1];assert.ok(Date.parse(d+'T'+p+':00+09:00')-n>300000);}
 });
