@@ -111,14 +111,14 @@ test('発走前の証拠：GitHubの受付時刻（模擬）で照合する。�
  const d='2026-12-27',run='trial-202612272-1',extra={'202609050199':'14:15','202607050199':'14:15','202606050198':'14:16'},hs=[],w=world([d],{all_races_from:d+'-2'}),b=await w.run(d,2,{extra,live:(h,n)=>hs.push({h:{seq:h.seq,hash:h.hash,run_id:h.run_id},n})});
  assert.equal(b.count.complete,17);const ledger=b.ledger.trim().split('\n').map(l=>JSON.parse(l)),ref='refs/heads/vh-live-head';
  // 本物の git に、先端ごとに1コミット積む
- const mk=xs=>{const dir=mkdtempSync(join(tmpdir(),'vh-proof-')),g=(...a)=>{const r=spawnSync('git',['-C',dir,'-c','user.name=t','-c','user.email=t@t',...a],{encoding:'utf8'});assert.equal(r.status,0,r.stderr);return r.stdout.trim();};g('init','-q','-b','vh-live-head');writeFileSync(join(dir,'heads-live.jsonl'),'');g('add','.');g('commit','-qm','0');let p=g('rev-parse','HEAD');
-  const push=xs.map(x=>{writeFileSync(join(dir,'heads-live.jsonl'),JSON.stringify(x.h)+'\n',{flag:'a'});if(x.other)writeFileSync(join(dir,'x'),'1');g('add','.');g('commit','-qm','h');const o={before:p,after:g('rev-parse','HEAD'),n:x.n};p=o.after;return o;});return {dir,push,g};};
- const m=mk(hs),rec=(ms,o={},k=m)=>k.push.map(({n,...x})=>({...x,timestamp:new Date(n+ms).toISOString().slice(0,19)+'Z',activity_type:'push',ref,...o})),chk=(r,l=ledger,k=m,q=run)=>proofCheck({ledger:l,repo:k.dir,receipts:r,run:q});
+ const mk=xs=>{const dir=mkdtempSync(join(tmpdir(),'vh-proof-')),g=(...a)=>{const r=spawnSync('git',['-C',dir,'-c','user.name=t','-c','user.email=t@t',...a],{encoding:'utf8'});assert.equal(r.status,0,r.stderr);return r.stdout.trim();};g('init','-q','-b','vh-live-head');writeFileSync(join(dir,'heads-live.jsonl'),'');g('add','.');g('commit','-qm','0');let p=g('rev-parse','HEAD');const start=p;
+  const push=xs.map(x=>{writeFileSync(join(dir,'heads-live.jsonl'),JSON.stringify(x.h)+'\n',{flag:'a'});if(x.other)writeFileSync(join(dir,'x'),'1');g('add','.');g('commit','-qm','h');const o={before:p,after:g('rev-parse','HEAD'),n:x.n};p=o.after;return o;});return {dir,push,g,start};};
+ const m=mk(hs),rec=(ms,o={},k=m)=>k.push.map(({n,...x})=>({...x,timestamp:new Date(n+ms).toISOString().slice(0,19)+'Z',activity_type:'push',ref,...o})),chk=(r,l=ledger,k=m,q=run,o={})=>proofCheck({ledger:l,repo:k.dir,receipts:{repo_id:7,complete:true,items:r,...o},run:q,trust:{repo_id:7,start:k.start}});
  const a=chk(rec(5000));assert.ok(a.ok&&a.races.length===17&&a.races.every(x=>x.latest_proven&&x.proven===4),JSON.stringify(a));
  const c=chk(rec(20000));assert.ok(c.races.every(x=>!x.latest_proven&&x.reason==='late_receipt'&&x.proven>=2));
  assert.ok(chk(rec(3600e3)).races.every(x=>x.proven===0));                                            // 終わってからの一括では証明にならない
  assert.ok(chk(rec(-60000)).races.every(x=>!x.latest_proven&&x.reason==='clock_mismatch'));            // 記録より前に受け付けた矛盾
- assert.equal(chk([]).ok&&chk([]).races.some(x=>x.proven),false);                                      // 受付の記録が無い
+ assert.equal(chk([]).reason,'receipt_gap');                                      // 受付の記録が無い
  assert.equal(chk(rec(5000).slice(0,-1)).reason,'receipt_gap');                                         // 受付記録の取り漏れ
  assert.equal(chk(rec(5000).filter((_,i)=>i!==3)).reason,'receipt_gap');
  assert.equal(chk([...rec(5000),{...rec(5000)[0],activity_type:'force_push'}]).reason,'branch_rewritten');
@@ -128,6 +128,15 @@ test('発走前の証拠：GitHubの受付時刻（模擬）で照合する。�
  // 後から同じ版を作り直す・締切を過ぎてから発走を遅らせる
  const re=rows=>{let p='0'.repeat(64);return rows.map((r,i)=>{const x={seq:i,prev_hash:p,type:r.type,recorded_at:r.recorded_at,run_id:r.run_id,body:r.body};p=sha256(canon(x));return {...x,hash:p};});};
  {const v=ledger.find(r=>r.type==='schedule_version'),dup=re([...ledger,{...v,recorded_at:ledger.at(-1).recorded_at}]);assert.equal(chk(rec(5000),dup).reason,'schedule_conflict');}
+ assert.equal(chk(rec(5000),ledger,m,run,{complete:false}).reason,'receipts_incomplete');assert.equal(chk(rec(5000),ledger,m,run,{repo_id:8}).reason,'other_repo');assert.equal(chk([...rec(5000),{...rec(5000)[0],activity_type:'branch_creation'}]).reason,'branch_rewritten');
+ {const x=rec(5000),z=x.at(-1);assert.equal(chk([z,{...z,before:z.after,after:z.before}]).ok,false);}      // 輪になった受付記録でも止まる
+ {const x=rec(5000);x[4].timestamp='2026-12-27T01:00:00Z';assert.equal(chk(x).reason,'time_reversed');}
+ // 発走を14:15→14:20に遅らせた変更：変更そのものが、前の締切（14:10）より前に受け付けられた時だけ、締切が延びる。鎖も受付もすべて作り直して確かめる
+ {const J=t=>Date.parse('2026-12-27T'+t+'+09:00'),row=(type,t,body)=>({type,recorded_at:'2026-12-27T'+t+'.000+09:00',run_id:run,body}),sv=(version,p)=>({race_id:'R',version,post_time:'2026-12-27T'+p+':00+09:00'}),l=re([row('schedule_version','14:00:00',sv(1,'14:15')),row('schedule_version','14:09:59',sv(2,'14:20')),row('odds_snapshot','14:10:30',{race_id:'R',schedule_version:2,odds_count:9,fetch_started_at:'2026-12-27T14:10:29.000+09:00'})]);
+  const go=(...ts)=>{const k=mk(ts.map(([seq,t])=>({h:{seq,hash:l[seq].hash,run_id:run},n:J(t)})));return chk(rec(0,{},k),l,k).races[0];};
+  assert.equal(go([2,'14:11:00']).latest_proven,false);assert.equal(go([1,'14:10:00'],[2,'14:11:00']).latest_proven,false);assert.equal(go([1,'14:09:59'],[2,'14:11:00']).latest_proven,true);   // 秒の切り捨てを見込んでも14:10より前
+  const l2=l;l2.splice(0,3,...re([row('schedule_version','14:00:00',sv(1,'14:15')),row('schedule_version','14:09:40',sv(2,'14:20')),row('odds_snapshot','14:10:30',{race_id:'R',schedule_version:2,odds_count:9,fetch_started_at:'2026-12-27T14:10:29.000+09:00'})]));
+  assert.equal(go([1,'14:09:45'],[2,'14:11:00']).latest_proven,true);assert.equal(go([1,'14:09:30'],[2,'14:11:00']).latest_proven,false);}
  const small=hs.slice(0,3);{const k=mk(small.map((x,i)=>i===1?{...x,other:true}:x));assert.equal(chk(rec(5000,{},k),ledger,k).reason,'commit_content');}   // 別の物も足したコミット
  {const k=mk(hs.map(x=>({...x,h:{...x.h,hash:'0'.repeat(64)}})));assert.ok(chk(rec(5000,{},k),ledger,k).races.every(x=>x.proven===0));}                  // 中身が台帳と違う
  {const k=mk(hs.map(x=>({...x,h:{...x.h,run_id:'trial-202612271-1'}})));assert.ok(chk(rec(5000,{},k),ledger,k).races.every(x=>x.proven===0));}             // 別の回

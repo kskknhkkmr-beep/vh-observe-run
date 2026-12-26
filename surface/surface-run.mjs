@@ -255,7 +255,7 @@ if(isMain){
  const clock={now:()=>Date.now(),sleepUntil:t=>new Promise(r=>setTimeout(r,Math.max(0,t-Date.now())))};
  const live=eligible&&config.live_head===true&&config.all_races_from!==undefined&&date+'-'+seg>=config.all_races_from?startLive({url:config.remotes.public.url,env:envs.public,log:join(config.control,'live-head.log')}):null;
  runSlot({live,config,segment:seg,now,installedCommit:head.stdout.trim(),fetch:globalThis.fetch,notify:delivery?.notify??(()=>{}),git,clock})
-  .then(async r=>{if(live)await live.close();if(delivery&&!delivery.flush()){process.stdout.write('VH_SIGNAL_PENDING\n');process.exitCode=1;}process.stdout.write('VH_SLOT '+(r.ok?'ok':r.stage??'stopped')+' series=trial counts_for_500R=false\n');if(!r.ok&&!['not_race_day'].includes(r.stage))process.exitCode=1;})
+  .then(async r=>{if(live){const c=await live.close();if(!c.ended||c.left||c.unknown||c.logFailed)process.stdout.write('VH_LIVE '+JSON.stringify(c)+'\n');}if(delivery&&!delivery.flush()){process.stdout.write('VH_SIGNAL_PENDING\n');process.exitCode=1;}process.stdout.write('VH_SLOT '+(r.ok?'ok':r.stage??'stopped')+' series=trial counts_for_500R=false\n');if(!r.ok&&!['not_race_day'].includes(r.stage))process.exitCode=1;})
   .catch(()=>{process.stdout.write('VH_SLOT error\n');process.exitCode=1;});
 }
 
