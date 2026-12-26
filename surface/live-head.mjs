@@ -17,7 +17,10 @@ const readState=file=>{try{const o=JSON.parse(readFileSync(file,'utf8'));return 
 const alone=pid=>{try{process.kill(pid,0);return false;}catch(e){return e.code==='ESRCH';}};
 export const quiet=file=>{const o=readState(file);return !!o&&(o.state==='ended'||(alone(o.child)&&(o.state==='idle'||(o.state==='git'&&gone(o.git)))));};
 // 組の全員が、もう動かない抜け殻（ゾンビ）だけなら、消えたとみなす（Linux）。調べられなければ、残っている扱い
-const gone=pid=>{try{process.kill(win32?pid:-pid,0);}catch(e){return e.code==='ESRCH';}if(win32)return false;const r=spawnSync('ps',['-eo','pgid=,stat='],{encoding:'utf8',timeout:3000});if(r.status!==0)return false;const m=r.stdout.trim().split('\n').map(l=>l.trim().split(/\s+/)).filter(([g])=>g===String(pid));return m.every(([,st])=>st?.startsWith('Z'));},id=x=>exact({seq:x.seq,run_id:x.run_id,hash:'0'.repeat(64)});
+// 一覧に1人もいない時は、もう一度存在を確かめ、「いない」と返った時だけ消えたとみなす
+const exists=pid=>{try{process.kill(win32?pid:-pid,0);return true;}catch(e){return e.code!=='ESRCH';}},table=()=>{const r=spawnSync('ps',['-eo','pgid=,stat='],{encoding:'utf8',timeout:3000});return r.status===0?r.stdout:null;};
+export const gone=(pid,{there=exists,list=table,win=win32}={})=>{if(!there(pid))return true;if(win)return false;const t=list();if(t===null)return false;const m=t.trim().split('\n').map(l=>l.trim().split(/\s+/)).filter(([g])=>g===String(pid));return m.length?m.every(([,st])=>st?.startsWith('Z')):!there(pid);};
+const id=x=>exact({seq:x.seq,run_id:x.run_id,hash:'0'.repeat(64)});
 export function startLive({url,env=process.env,log,now=()=>Date.now(),gitMs=GIT_MS}){
  let child=null,started=false,ending=false,flying=null,waiting=null,idle=[],logFailed=0,bad=false,safe=false,confirmed=true;const state=log+'.state';
  const runs=new Map();   // run_id ごとに {seq:最後に試した, open:[届いたか分からない先端], blocked, last:結果待ちの先端}

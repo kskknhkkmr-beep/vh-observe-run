@@ -1,7 +1,7 @@
 // 発走前の証拠を送る係の試験（手元の git だけ。通信なし）
 import test from 'node:test';import assert from 'node:assert/strict';import {spawnSync,spawn} from 'node:child_process';
 import {mkdirSync,unlinkSync,utimesSync,mkdtempSync,writeFileSync,readFileSync,existsSync,readdirSync} from 'node:fs';import {join} from 'node:path';import {tmpdir} from 'node:os';
-import {startLive,exact,quiet,LIVE_BRANCH} from './live-head.mjs';
+import {startLive,exact,quiet,gone,LIVE_BRANCH} from './live-head.mjs';
 const E={...process.env,GIT_AUTHOR_NAME:'t',GIT_AUTHOR_EMAIL:'t@t',GIT_COMMITTER_NAME:'t',GIT_COMMITTER_EMAIL:'t@t'},g=(cwd,...a)=>{const r=spawnSync('git',a,{cwd,encoding:'utf8',env:E});if(r.status!==0)throw Error(r.stderr);return r.stdout;};
 const nap=ms=>new Promise(f=>setTimeout(f,ms)),H=n=>({seq:n,hash:n.toString(16).padStart(64,'0'),run_id:'trial-202612272-1'});
 function remote({slow=0,branch=LIVE_BRANCH}={}){const d=mkdtempSync(join(tmpdir(),'lr-')),w=join(d,'w'),b=join(d,'b.git');g(d,'init','-q','-b',branch,w);writeFileSync(join(w,'heads-live.jsonl'),'');g(w,'add','.');g(w,'commit','-qm','i');g(d,'clone','-q','--bare',w,b);
@@ -75,3 +75,4 @@ test('git は終わったのに、その子だけが残った時：終わらせ�
  writeFileSync(join(bin,'git'),`#!/bin/sh\nfor a in "$@"; do [ "$a" = push ] && { sleep ${tag} </dev/null >/dev/null 2>&1 & }; done\n${real} "$@"\n`,{mode:0o755});const kids=()=>spawnSync('pgrep',['-fx','sleep '+tag],{encoding:'utf8'}).stdout.trim();
  const l=startLive({url:r.b,log:r.log,env:{...process.env,PATH:bin+':'+process.env.PATH}});l.push(H(1));await nap(1200);assert.notEqual(kids(),'');assert.equal(quiet(r.log+'.state'),false);assert.equal(JSON.parse(readFileSync(r.log+'.state','utf8')).state,'git');const k=startLive({url:r.b,log:r.log});k.push(H(5));await k.close();assert.deepEqual(r.lines(),[H(1)]);
  assert.equal((await l.close()).ended,true);assert.equal(kids(),'');assert.equal(quiet(r.log+'.state'),true);});
+test('終わりの見分け：一覧が空でも、まだ存在するなら消えたとしない',()=>{const q=(...e)=>()=>e.shift(),G=(there,list)=>gone(123,{there,list:()=>list,win:false});assert.equal(G(q(true,true),''),false);assert.equal(G(q(true,false),''),true);assert.equal(G(q(true,true),' 9 S\n'),false);assert.equal(G(q(true),'123 Z\n'),true);assert.equal(G(q(true),'123 Z\n123 S\n'),false);assert.equal(G(q(true),null),false);assert.equal(G(q(false),null),true);assert.equal(gone(123,{there:()=>true,win:true}),false);});
