@@ -10,8 +10,8 @@ function world(raceDays,more){
  for(const [s,b,f] of [['private','main','README.md'],['public','vh-trial-head','heads-trial.jsonl']]){const w=join(rem,s),bare=join(rem,s+'.git');g(rem,['init','-q','-b',b,w]);writeFileSync(join(w,f),s==='public'?'':'x');g(w,['add','.']);g(w,['commit','-qm','i']);g(rem,['clone','-q','--bare',w,bare]);remotes[s]={url:bare,branch:b};bases[s]=g(bare,['rev-parse','refs/heads/'+b]).trim();}
  const root=mkdtempSync(join(tmpdir(),'vh-connection-fixture-surface-'));for(const s of ['private','public']){const d=join(root,s+'.git');g(root,['clone','-q','--bare','--single-branch','--branch',remotes[s].branch,remotes[s].url,d]);if(s==='public'){g(d,['update-ref','refs/heads/main','refs/heads/vh-trial-head']);g(d,['symbolic-ref','HEAD','refs/heads/main']);}}
  initControl(control,root);const config={control,expectedCommit:C,raceDays,remotes,initialBases:bases,...more};
- return {config,async run(day,segment,{latency=800,denyAfter=Infinity,extra={},failAt=0}={}){
-  let n=Date.parse(day+'T'+(segment===1?'09:20:20':'11:50:50')+'+09:00'),calls=0;const events=[],base=site(races(day,extra),{latency,tick:x=>{n+=x;}});
+ return {config,async run(day,segment,{latency=800,denyAfter=Infinity,extra={},failAt=0,move=null}={}){
+  let n=Date.parse(day+'T'+(segment===1?'09:20:20':'11:50:50')+'+09:00'),calls=0;const events=[],base=site(races(day,extra),{latency,tick:x=>{n+=x;},change:id=>move&&id===move.id&&J(n)>=move.after?move.to:null});
   const fetch=async u=>{if(++calls===failAt)throw Error('net');return calls>denyAfter?{status:403,ok:false}:base(u);};
   const r=await runSlot({config,segment,now:n,installedCommit:C,fetch,notify:e=>events.push(e.event),git:(s,c,a)=>g(c,a),clock:{now:()=>n,sleepUntil:async t=>{n=Math.max(n,t);}}});
   const tally=(date,s)=>{const f=x=>spawnSync('git',['-C',remotes.private.url,'show',`main:fixtures/trial/${date}/seg${s}/trial-${date.replaceAll('-','')}${s}-1/${x}`],{encoding:'utf8',maxBuffer:1<<26}).stdout,ledger=f('ledger.jsonl'),head=f('head.json');return {ledger,head,count:countDay({ledger,head,date,segment:s})};};
@@ -43,9 +43,25 @@ test('設定：書き間違いの all_races_from は受け付けない',()=>{
  const code=v=>{writeFileSync(p,JSON.stringify({...base,remotes:REMOTES,...(v===undefined?{}:{all_races_from:v})}));try{loadConfig(p);return 'ok';}catch(e){return e.message;}};
  assert.equal(code(),'ok');assert.equal(code('2026-12-27-2'),'ok');for(const v of ['2026-12-27','2026-12-27-3','2026-13-01-1','all',1,null])assert.notEqual(code(v),'ok');
 });
-test('同じ時刻のレースは片方が取れない。隠さず、対象・完了・欠けた数と理由を出す',async()=>{
- const d='2026-12-27',w=world([d],{all_races_from:d+'-2'}),b=await w.run(d,2,{extra:{'202609050199':'14:15'}});
- assert.deepEqual([b.count.listed,b.count.complete],[15,14]);assert.deepEqual(b.count.missing.map(m=>[m.got,m.reason]),[[0,'same_post_time']]);
+const SAME={'202609050199':'14:15','202607050199':'14:15','202606050198':'14:16'};
+for(const latency of [300,800,3000])test(`同じ時刻に3レース、1分後にもう1レースあっても、全部4回ずつ取れる（通信${latency}ms）`,async()=>{
+ const d='2026-12-27',w=world([d],{all_races_from:d+'-2'}),b=await w.run(d,2,{latency,extra:SAME});
+ assert.deepEqual([b.count.listed,b.count.complete,b.count.missing],[17,17,[]]);
+ for(const r of b.ledger.trim().split('\n').map(JSON.parse).filter(r=>r.type==='odds_snapshot')){const before=Date.parse(r.body.post_time)-Date.parse(r.body.fetch_started_at);assert.ok(before<=360000&&before>300000,String(before));}
+});
+test('通信がとても遅い時（9秒）は、同時刻2レースでも取れる。3レースで欠けたら隠さず出し、発走5分前は越えない',async()=>{
+ const d='2026-12-27';let w=world([d],{all_races_from:d+'-2'}),b=await w.run(d,2,{latency:7000,extra:{'202609050199':'14:15'}});assert.deepEqual([b.count.listed,b.count.complete],[15,15]);
+ w=world([d],{all_races_from:d+'-2'});b=await w.run(d,2,{latency:9000,extra:SAME});assert.equal(b.r.ok,true);assert.equal(b.count.listed-b.count.complete,b.count.missing.length);
+ for(const r of b.ledger.trim().split('\n').map(JSON.parse).filter(r=>r.type==='odds_snapshot'))assert.ok(Date.parse(r.body.post_time)-Date.parse(r.body.fetch_started_at)>300000);
+});
+test('発走時刻が変わって別のレースと同じ時刻になっても、両方取れる',async()=>{
+ const d='2026-12-27',w=world([d],{all_races_from:d+'-2'}),b=await w.run(d,2,{move:{id:'202609050109',after:'13:30:00',to:'14:15'}});
+ assert.deepEqual([b.count.listed,b.count.complete],[14,14]);assert.equal(b.ledger.split('\n').filter(l=>l.includes('"schedule_version"')&&l.includes('202609050109')).length>=2,true);
+});
+test('写しは、封印した元の版と決めた所だけが違う',()=>{
+ const f=p=>readFileSync(new URL(p,import.meta.url),'utf8').split('\n').map(l=>l.replace('./adapter/src/','./')),a=f('./engine/adapter/src/run.mjs'),b=f('./engine/run-all.mjs');
+ const onlyA=a.filter(l=>!b.includes(l)),onlyB=b.filter(l=>!a.includes(l));
+ assert.equal(onlyA.length,1);assert.match(onlyA[0],/if \(job\.at < clock\.now\(\)\) continue/);assert.equal(onlyB.length,6);
 });
 test('分け目：11:55発走までは朝、12:00発走は昼で取れる。11:56発走は間に合わず、理由が出る',async()=>{
  const d='2026-12-27',extra={'202607050101':'11:55','202607050102':'11:56','202607050103':'12:00'},w=world([d],{all_races_from:d+'-1'}),a=await w.run(d,1,{extra}),b=await w.run(d,2,{extra});
