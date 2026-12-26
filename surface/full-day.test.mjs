@@ -1,7 +1,7 @@
 // Kuro (2026-12-26): 実際の番組表3日分で、朝と昼の2回だけで全レースが取れることを確かめる（通信なし）
 import {canon,sha256} from './engine/adapter/src/canon.mjs';import test from 'node:test';import assert from 'node:assert/strict';import {spawnSync} from 'node:child_process';
 import {mkdtempSync,mkdirSync,writeFileSync,readFileSync} from 'node:fs';import {join} from 'node:path';import {tmpdir} from 'node:os';
-import {countDay} from './full-day-count.mjs';import {runSlot,loadConfig} from './surface-run.mjs';import {TARGETS} from './remote-wire.mjs';import {initControl} from './auto-resume.mjs';import {DAYS,races,site} from './full-day-fixture.mjs';
+import {countDay} from './full-day-count.mjs';import {runSlot,loadConfig,validateInstallConfig} from './surface-run.mjs';import {TARGETS} from './remote-wire.mjs';import {initControl} from './auto-resume.mjs';import {DAYS,races,site} from './full-day-fixture.mjs';
 const E={...process.env,GIT_AUTHOR_NAME:'t',GIT_AUTHOR_EMAIL:'t@t',GIT_COMMITTER_NAME:'t',GIT_COMMITTER_EMAIL:'t@t'},C='a'.repeat(40);
 const g=(cwd,a)=>{const r=spawnSync('git',a,{cwd,encoding:'utf8',env:E,maxBuffer:1<<26});if(r.status!==0)throw Error(a.join(' ')+r.stderr);return r.stdout;};
 const J=n=>new Date(n+9*3600e3).toISOString().slice(11,19);
@@ -101,4 +101,9 @@ test('設定：置き場所は、正しい形の場所だけを受け付ける',
  const p=join(mkdtempSync(join(tmpdir(),'cfg-')),'c.json'),base={control:'C:/vh/control',expectedCommit:C,raceDays:['2026-12-27'],outbox:'C:/vh/outbox',series:'trial',counts_for_500R:false,remotes:REMOTES};
  const good=v=>{writeFileSync(p,JSON.stringify({...base,store_dir:v}));try{loadConfig(p);return true;}catch{return false;}};
  assert.ok(good('C:\\vh\\store'));for(const v of ['','store','../x','C:/vh/../x',1,null])assert.equal(good(v),false,String(v));
+});
+test('置き場所が、鍵・設定・知らせの箱・プログラムの場所と重なる設定は受け付けない',()=>{
+ const base={control:'C:\\vh\\control',outbox:'C:\\vh\\outbox',expectedCommit:C,initialBases:{private:C,public:C},remotes:REMOTES},bad=v=>{try{validateInstallConfig({...base,store_dir:v});return false;}catch{return true;}};
+ assert.equal(bad('C:\\vh\\store'),false);assert.equal(bad(undefined),false);
+ for(const v of ['C:\\vh','C:\\vh\\control','C:/VH/Control/x','C:\\vh\\outbox','C:\\keys','C:\\keys\\private'])assert.equal(bad(v),true,v);
 });

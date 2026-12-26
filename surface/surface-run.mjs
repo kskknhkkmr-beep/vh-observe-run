@@ -46,6 +46,11 @@ export function validateInstallConfig(c){
  if(!validRefs(c.initialBases)||/^0+$/.test(c.expectedCommit)||!keyPath(c.control)||!keyPath(c.outbox)
  ||[c.control,c.outbox,...Object.values(c.remotes).map(r=>r.sshKey)].map(x=>x.replaceAll('\\','/').toLowerCase()).length!==new Set([c.control,c.outbox,...Object.values(c.remotes).map(r=>r.sshKey)].map(x=>x.replaceAll('\\','/').toLowerCase())).size)
   throw Error('unverified_install_config');
+ // 置き場所は、鍵・設定・知らせの箱・プログラムの置き場所と重ならない、別のフォルダだけ
+ if(c.store_dir!==undefined){
+  const n=x=>x.replaceAll('\\','/').toLowerCase().replace(/\/+$/,''),s=n(c.store_dir),others=[c.control,c.outbox,...Object.values(c.remotes).map(r=>r.sshKey),fileURLToPath(new URL('../',import.meta.url))].map(n);
+  if(!keyPath(c.store_dir)||others.some(o=>o===s||o.startsWith(s+'/')||s.startsWith(o+'/')))throw Error('unverified_install_config');
+ }
 }
 export async function runSlot({config,segment,now=Date.now(),installedCommit,fetch,notify,git,clock,policyBase={}}){
  const t=jst(now),date=t.date,s=SLOT[segment],control=config.control;
@@ -165,24 +170,34 @@ export async function runSlot({config,segment,now=Date.now(),installedCommit,fet
 function moveStore(control,dir){
  const old=Object.fromEntries(['TEMP','TMP','TMPDIR'].map(k=>[k,process.env[k]])),back=()=>{for(const [k,v] of Object.entries(old))if(v===undefined)delete process.env[k];else process.env[k]=v;};
  try{
-  mkdirSync(dir,{recursive:true});const store=realpathSync(dir),cur=join(control,'current.json'),root=realpathSync(read(cur).root);
-  if(dirname(root)!==store){
-   const to=join(store,basename(root)),part=join(store,'copying-'+Date.now()+'-'+process.pid);if(existsSync(to))throw Error('store_target_exists');
-   cpSync(root,part,{recursive:true,errorOnExist:true,preserveTimestamps:true});
-   if(fingerprint(part)!==fingerprint(root))throw Error('copy_mismatch');
-   renameSync(part,to);appendFileSync(join(control,'roots.log'),to+'\n');replace(cur,{root:to});
+  mkdirSync(dir,{recursive:true});const store=realpathSync(dir),cur=join(control,'current.json'),was=read(cur).root,use=to=>{appendFileSync(join(control,'roots.log'),to+'\n');replace(cur,{root:to});};
+  if(!existsSync(was)){
+   // 元が消えていて、前に写した物が1つだけ残っている時。中身が正しいかは、この後の送り先との照合で必ず確かめる（合わなければ完全停止）
+   const left=readdirSync(store).filter(n=>n===basename(was)||n.startsWith(basename(was)+'-copy'));if(left.length!==1)throw Error('store_lost');use(join(store,left[0]));
+  }else if(dirname(realpathSync(was))!==store){
+   const root=realpathSync(was),same=fingerprint(root);let to=null;
+   // 前に写し終えた直後で止まっていたら、中身が同じ時だけそれを使う。違えば触らず、別の名前で写し直す
+   const names=[basename(root),...Array.from({length:3},(_,i)=>basename(root)+'-copy'+(i+2))];
+   for(const n of names)if(existsSync(join(store,n))&&fingerprint(join(store,n))===same){to=join(store,n);break;}
+   if(!to){
+    const free=names.find(n=>!existsSync(join(store,n)));if(!free||readdirSync(store).filter(n=>n.startsWith('copying-')).length>=3)throw Error('store_needs_person');   // 失敗の残りを増やし続けない
+    const part=join(store,'copying-'+Date.now()+'-'+process.pid);cpSync(root,part,{recursive:true,errorOnExist:true,preserveTimestamps:true});
+    if(fingerprint(part)!==same)throw Error('copy_mismatch');
+    to=join(store,free);renameSync(part,to);
+   }
+   use(to);
   }
   for(const k of ['TEMP','TMP','TMPDIR'])process.env[k]=store;
   if(realpathSync(tmpdir())!==store)throw Error('store_not_used');
   process.stdout.write('VH_STORE ok\n');
- }catch{
-  back();process.stdout.write('VH_STORE kept_old\n');
+ }catch(e){
+  back();process.stdout.write('VH_STORE kept_old '+(/^[a-z_]+$/.test(e.message)?e.message:'error')+'\n');
   // 前に切り替え済みなのに今回だけ失敗した時は、切り替え先のまま使う
   try{const r=realpathSync(read(join(control,'current.json')).root);if(dirname(r)!==realpathSync(tmpdir()))for(const k of ['TEMP','TMP','TMPDIR'])process.env[k]=dirname(r);}catch{}
  }
 }
 function fingerprint(dir){
- const h=createHash('sha256'),walk=(d,rel)=>{for(const e of readdirSync(d,{withFileTypes:true}).sort((a,b)=>a.name<b.name?-1:1)){const p=join(d,e.name),r=rel+'/'+e.name;if(e.isDirectory()){h.update('d'+r+'\n');walk(p,r);}else{const b=readFileSync(p);h.update('f'+r+' '+b.length+'\n');h.update(b);}}};
+ const h=createHash('sha256'),walk=(d,rel)=>{for(const e of readdirSync(d,{withFileTypes:true}).sort((a,b)=>a.name<b.name?-1:1)){const p=join(d,e.name),r=rel+'/'+e.name;if(!e.isDirectory()&&!e.isFile())throw Error('unexpected_link');if(e.isDirectory()){h.update('d'+r+'\n');walk(p,r);}else{const b=readFileSync(p);h.update('f'+r+' '+b.length+'\n');h.update(b);}}};
  walk(dir,'');return h.digest('hex');
 }
 const holdOf=root=>{try{return read(join(root,'state','hold.json'));}catch{return null;}};
