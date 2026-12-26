@@ -26,7 +26,7 @@ const id=x=>exact({seq:x.seq,run_id:x.run_id,hash:'0'.repeat(64)});
 export function startLive({url,env=process.env,log,now=()=>Date.now(),gitMs=GIT_MS,win=process.platform==='win32'}){
  let child=null,started=false,ending=false,flying=null,waiting=null,idle=[],logFailed=0,bad=false,safe=false,confirmed=true;const state=log+'.state';
  // Windows では送らない。git が呼んだ子まで終わったと確かめる仕組み（一括の管理）が無いため。送る係も印も作らず、記録だけ残す
- if(win)return{push(h){try{appendFileSync(log,JSON.stringify({at:new Date(now()).toISOString(),result:'not_sent',why:'windows',seq:h?.seq,run_id:h?.run_id})+'\n');}catch{logFailed++;}},async close(){return {ended:true,left:0,unknown:0,logFailed};}};
+ if(win||process.platform==='win32')return{push(h){try{appendFileSync(log,JSON.stringify({at:new Date(now()).toISOString(),result:'not_sent',why:'windows',seq:h?.seq,run_id:h?.run_id})+'\n');}catch{logFailed++;}},async close(){return {ended:true,left:0,unknown:0,logFailed};}};
  const runs=new Map();   // run_id ごとに {seq:最後に試した, open:[届いたか分からない先端], blocked, last:結果待ちの先端}
  const note=o=>{let f=null;try{f=openSync(log,'a');const b=Buffer.from(JSON.stringify({at:new Date(now()).toISOString(),...o})+'\n');if(writeSync(f,b)!==b.length)throw Error('short');fsyncSync(f);return true;}catch{logFailed++;return false;}finally{if(f!==null)try{closeSync(f);}catch{}}};
  const of=r=>{if(!runs.has(r))runs.set(r,{seq:-1,open:[],blocked:false,last:null});return runs.get(r);};
